@@ -2414,46 +2414,156 @@ document.getElementById('fsBtn').onclick = () => {
   else document.documentElement.requestFullscreen?.();
 };
 
+let audio = null;
+let soundOn = false;
+
 function createAudio() {
   const ctx = new (window.AudioContext || window.webkitAudioContext)();
-  const master = ctx.createGain(); master.gain.value = 0; master.connect(ctx.destination);
-  const len = ctx.sampleRate * 8, buf = ctx.createBuffer(2, len, ctx.sampleRate);
-  for (let ch = 0; ch < 2; ch++) {
-    const d = buf.getChannelData(ch); let last = 0;
-    for (let i = 0; i < len; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; d[i] = last * 3.2; }
-  }
-  const src = ctx.createBufferSource(); src.buffer = buf; src.loop = true;
-  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 320; lp.Q.value = 0.85;
-  const lfo = ctx.createOscillator(); lfo.frequency.value = 0.065;
-  const lfoG = ctx.createGain(); lfoG.gain.value = 120; lfo.connect(lfoG).connect(lp.frequency);
-  src.connect(lp).connect(master); src.start(); lfo.start();
+  const master = ctx.createGain();
+  master.gain.value = 0;
+  master.connect(ctx.destination);
 
-  const blip = () => {
-    const now = ctx.currentTime, n = Math.random() < 0.32 ? Math.floor(R(2, 6)) : 1;
-    for (let i = 0; i < n; i++) {
-      const t0 = now + i * R(0.05, 0.16), f = R(340, 1040);
-      const o = ctx.createOscillator(), g = ctx.createGain(), pan = ctx.createStereoPanner();
-      o.type = 'sine'; o.frequency.setValueAtTime(f, t0); o.frequency.exponentialRampToValueAtTime(f * R(1.7, 2.8), t0 + 0.07);
-      g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(R(0.008, 0.028), t0 + 0.008);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.12);
-      pan.pan.value = R(-0.8, 0.8);
-      o.connect(g).connect(pan).connect(master); o.start(t0); o.stop(t0 + 0.16);
+  // 1. 慶良間チャネルのステレオ海中潮流（8秒ステレオ・ブラウンノイズ + LFOローパス）
+  const curLen = ctx.sampleRate * 8;
+  const curBuf = ctx.createBuffer(2, curLen, ctx.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = curBuf.getChannelData(ch);
+    let last = 0;
+    for (let i = 0; i < curLen; i++) {
+      last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02;
+      d[i] = last * 3.0;
     }
-    setTimeout(blip, R(650, 3400));
+  }
+  const src = ctx.createBufferSource();
+  src.buffer = curBuf;
+  src.loop = true;
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.value = 300;
+  lp.Q.value = 0.85;
+  const lfo = ctx.createOscillator();
+  lfo.frequency.value = 0.065;
+  const lfoG = ctx.createGain();
+  lfoG.gain.value = 120;
+  lfo.connect(lfoG).connect(lp.frequency);
+  const bedGain = ctx.createGain();
+  bedGain.gain.value = 0.55;
+  src.connect(lp).connect(bedGain).connect(master);
+  src.start();
+  lfo.start();
+
+  // 遠い音用のソフトステレオディレイ残響
+  const verbIn = ctx.createGain();
+  verbIn.gain.value = 0.42;
+  const delayL = ctx.createDelay(1.2); delayL.delayTime.value = 0.31;
+  const delayR = ctx.createDelay(1.2); delayR.delayTime.value = 0.47;
+  const fbL = ctx.createGain(); fbL.gain.value = 0.36;
+  const fbR = ctx.createGain(); fbR.gain.value = 0.34;
+  const vLp = ctx.createBiquadFilter(); vLp.type = 'lowpass'; vLp.frequency.value = 950;
+  const merger = ctx.createChannelMerger(2);
+  verbIn.connect(delayL); verbIn.connect(delayR);
+  delayL.connect(fbL).connect(vLp).connect(delayR);
+  delayR.connect(fbR).connect(delayL);
+  delayL.connect(merger, 0, 0);
+  delayR.connect(merger, 0, 1);
+  merger.connect(master);
+
+  // 2. サンゴ礁のテッポウエビ類のパチパチ音（ショートホワイトノイズバースト + バンドパス）
+  const clickBuf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.012), ctx.sampleRate);
+  const cd = clickBuf.getChannelData(0);
+  for (let i = 0; i < cd.length; i++) {
+    const env = Math.exp(-i / (ctx.sampleRate * 0.0018));
+    cd[i] = (Math.random() * 2 - 1) * env;
+  }
+  const shrimpCrackles = () => {
+    if (soundOn && ctx.state === 'running') {
+      const now = ctx.currentTime;
+      const bursts = Math.random() < 0.35 ? Math.floor(R(2, 5)) : 1;
+      for (let i = 0; i < bursts; i++) {
+        const t0 = now + i * R(0.015, 0.085);
+        const s = ctx.createBufferSource(); s.buffer = clickBuf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass'; bp.frequency.value = R(1800, 4600); bp.Q.value = R(2.2, 5.0);
+        const g = ctx.createGain(); g.gain.value = R(0.025, 0.075);
+        const pan = ctx.createStereoPanner(); pan.pan.value = R(-0.92, 0.92);
+        s.connect(bp).connect(g).connect(pan).connect(master);
+        s.start(t0);
+        s.stop(t0 + R(0.004, 0.010));
+      }
+    }
+    setTimeout(shrimpCrackles, R(90, 420));
+  };
+  shrimpCrackles();
+
+  // 3. 上昇する泡のコポコポ音
+  const blip = () => {
+    if (soundOn && ctx.state === 'running') {
+      const now = ctx.currentTime, n = Math.random() < 0.35 ? Math.floor(R(2, 6)) : 1;
+      for (let i = 0; i < n; i++) {
+        const t0 = now + i * R(0.05, 0.16), f = R(340, 1080);
+        const o = ctx.createOscillator(), g = ctx.createGain(), pan = ctx.createStereoPanner();
+        o.type = 'sine';
+        o.frequency.setValueAtTime(f, t0);
+        o.frequency.exponentialRampToValueAtTime(f * R(1.7, 2.8), t0 + 0.07);
+        g.gain.setValueAtTime(0, t0);
+        g.gain.linearRampToValueAtTime(R(0.010, 0.030), t0 + 0.008);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.12);
+        pan.pan.value = R(-0.8, 0.8);
+        o.connect(g).connect(pan).connect(master);
+        o.start(t0); o.stop(t0 + 0.16);
+      }
+    }
+    setTimeout(blip, R(650, 3200));
   };
   blip();
+
+  // 4. 慶良間外洋から遠く響くザトウクジラの歌声（控えめな低域ピッチグライド＋残響）
+  const whaleSong = () => {
+    if (soundOn && ctx.state === 'running') {
+      const now = ctx.currentTime;
+      const phrases = Math.random() < 0.5 ? 2 : 1;
+      for (let k = 0; k < phrases; k++) {
+        const t0 = now + k * R(1.8, 2.9);
+        const dur = R(2.2, 3.6);
+        const baseF = R(135, 220);
+        const o1 = ctx.createOscillator(), o2 = ctx.createOscillator();
+        const lpW = ctx.createBiquadFilter(), gW = ctx.createGain(), panW = ctx.createStereoPanner();
+        o1.type = 'triangle'; o2.type = 'sine';
+        o1.frequency.setValueAtTime(baseF, t0);
+        o1.frequency.linearRampToValueAtTime(baseF * R(1.18, 1.38), t0 + dur * 0.42);
+        o1.frequency.exponentialRampToValueAtTime(baseF * R(0.72, 0.86), t0 + dur);
+        o2.frequency.setValueAtTime(baseF * 2.0, t0);
+        o2.frequency.linearRampToValueAtTime(baseF * 2.0 * 1.25, t0 + dur * 0.42);
+        o2.frequency.exponentialRampToValueAtTime(baseF * 2.0 * 0.78, t0 + dur);
+        lpW.type = 'lowpass'; lpW.frequency.value = 520;
+        gW.gain.setValueAtTime(0.0001, t0);
+        gW.gain.linearRampToValueAtTime(0.036, t0 + dur * 0.25);
+        gW.gain.linearRampToValueAtTime(0.024, t0 + dur * 0.72);
+        gW.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+        panW.pan.value = R(-0.55, 0.55);
+        o1.connect(lpW); o2.connect(lpW);
+        lpW.connect(gW).connect(panW);
+        panW.connect(master);
+        panW.connect(verbIn);
+        o1.start(t0); o2.start(t0);
+        o1.stop(t0 + dur + 0.05); o2.stop(t0 + dur + 0.05);
+      }
+    }
+    setTimeout(whaleSong, R(12000, 24000));
+  };
+  setTimeout(whaleSong, 2400);
+
   return { ctx, master };
 }
 const soundBtn = document.getElementById('soundBtn');
-let soundOn = false;
 soundBtn.onclick = async () => {
-  if (!audio) audio = createAudio();
   soundOn = !soundOn;
+  if (!audio) audio = createAudio();
   const { ctx, master } = audio;
-  if (soundOn) await ctx.resume();
+  if (soundOn && ctx.state === 'suspended') await ctx.resume();
   master.gain.cancelScheduledValues(ctx.currentTime);
   master.gain.setValueAtTime(master.gain.value, ctx.currentTime);
-  master.gain.linearRampToValueAtTime(soundOn ? 0.58 : 0, ctx.currentTime + 1.4);
+  master.gain.linearRampToValueAtTime(soundOn ? 0.62 : 0, ctx.currentTime + 1.2);
   soundBtn.textContent = soundOn ? '🔊 サウンド' : '🔇 サウンド';
   soundBtn.classList.toggle('active', soundOn);
 };

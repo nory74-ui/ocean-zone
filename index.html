@@ -400,7 +400,6 @@
   </p>
   <div class="hero-actions">
     <button id="enterSelectBtn" class="btn btn-primary">🗺 海域を選択する</button>
-    <button id="quickDiveBtn" class="btn btn-secondary">▶ Vol.01 玄界灘へすぐ潜る</button>
   </div>
   <div class="title-footer" id="titleFooter">公開中 1 / 全 6 海域 &nbsp;•&nbsp; Three.js リアルタイム 3D</div>
 </section>
@@ -573,7 +572,6 @@ function diveToSea(sea, modeId = null) {
 }
 
 document.getElementById('enterSelectBtn').onclick = () => showScreen('select');
-document.getElementById('quickDiveBtn').onclick = () => diveToSea(SEAS.find(s => s.status === 'available'));
 document.getElementById('backTitleBtn').onclick = () => showScreen('title');
 
 // ---------------------------------------------------------------- Color Theme State for Canvas Backdrop
