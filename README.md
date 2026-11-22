@@ -1,13 +1,28 @@
-# 玄界灘 — 筑前海の海中
+# OCEAN ZONE — 日本の海中紀行 3D 生態系シリーズ
 
-Three.js を用いた玄界灘・筑前海（藻場・沈み瀬・磯焼け）の 3D 水中生態系ビューワーです。
+Three.js を用いて日本各地の海中生態系を探索するインタラクティブ 3D シリーズです。
 
 ## 構成ファイル
 
-- `index.html`: Three.js（`unpkg.com/three@0.160.0`）ベースの単一エントリ HTML・カスタムシェーダー群
-- `assets/bio/`: 生物切り抜きテクスチャ（24種 PNG）および 3D 厚みプロファイル `profiles.json`
+- `index.html`: メインタイトル画面および日本列島マップから海域を選ぶポータル画面
+- `seas.js`: シリーズ収録海域のメタデータ・座標・カラーテーマ定義（現在は Vol.01〜06 を収録）
+- `genkai.html`: **Vol.01 玄界灘（福岡県・筑前海）** Three.js リアルタイム 3D 海中シーン（`?mode=kelp|reef|isoyake` の直リンクおよび「海域選択」への戻りボタン対応）
+- `kerama.html`: **Vol.02 慶良間諸島（ケラマブルー）** Three.js リアルタイム 3D 亜熱帯サンゴ礁シーン（`?mode=coral|sand|drop` の直リンクおよび「海域選択」への戻りボタン対応）
+- `assets/bio/`: 玄界灘向け生物切り抜きテクスチャ（24種 PNG）および 3D 厚みプロファイル `profiles.json`
+- `assets/kerama/`: 慶良間諸島向け生物切り抜きテクスチャ（11種 PNG）および 3D 厚みプロファイル `profiles.json`
 - `assets/tex/`: 海底砂地・岩礁用 PBR テクスチャ（`coast_sand_04_*`, `aerial_rocks_02_*`）
-- `.nojekyll`: GitHub Pages での静的ファイル配信をそのまま有効化する設定ファイル
+- `.nojekyll`: GitHub Pages での静的ファイル配信を有効化する設定ファイル
+
+## 収録海域シリーズ
+
+1. **Vol.01 玄界灘（福岡県・筑前海）** — 公開中（`genkai.html`）
+2. **Vol.02 慶良間諸島（沖縄県）** — 公開中（`kerama.html`）
+3. **Vol.03 知床・羅臼（北海道）** — 制作予定（COMING SOON）
+4. **Vol.04 駿河湾（静岡県）** — 制作予定（COMING SOON）
+5. **Vol.05 小笠原諸島（東京都）** — 制作予定（COMING SOON）
+6. **Vol.06 瀬戸内海（多島海）** — 制作予定（COMING SOON）
+
+新しい海域を追加する際は、新規 HTML（例: `kerama.html`）を作成し、`seas.js` 内の該当エントリの `status` を `'available'`、`href` を `'kerama.html'` に更新するだけでポータルへ反映されます。
 
 ## 公開・閲覧方法
 
@@ -19,7 +34,7 @@ Three.js を用いた玄界灘・筑前海（藻場・沈み瀬・磯焼け）�
 ES Module および JSON / テクスチャの `fetch` 読み込みのため、ローカル HTTP サーバー経由で開きます。
 
 ```bash
-python3 -m http.server 8124 --bind 127.0.0.1
+python3 -m http.server 8126 --bind 127.0.0.1
 ```
 
-ブラウザで `http://127.0.0.1:8124/` を開いて閲覧できます。
+ブラウザで `http://127.0.0.1:8126/` を開くと、メインタイトル画面から開始します。
