@@ -257,9 +257,11 @@ export function createMarineRig(env) {
           vec3 uwN = normalize(vWorldN);
           float depthFac = exp(-max(uSurf - vWorldPos.y, 0.0) * ${depthDecay.toFixed(4)});
           float sunFace = smoothstep(-0.18, 0.65, uwN.y);
-          vec2 cuv = vWorldPos.xz * 0.065 + uSun.xz * (uSurf - vWorldPos.y) * 0.025;
-          vec3 caRgb = causticRGB(cuv, uTime * 0.46);
-          outgoingLight += diffuseColor.rgb * ${CAU_V3} * caRgb * sunFace * depthFac * 0.46;
+          if (sunFace > 0.01 && depthFac > 0.04) {
+            vec2 cuv = vWorldPos.xz * 0.065 + uSun.xz * (uSurf - vWorldPos.y) * 0.025;
+            vec3 caRgb = causticRGB(cuv, uTime * 0.46);
+            outgoingLight += diffuseColor.rgb * ${CAU_V3} * caRgb * sunFace * depthFac * 0.46;
+          }
           outgoingLight += diffuseColor.rgb * ${BNC_V3} * max(-uwN.y, 0.0) * depthFac * 0.36;
           ${rimCode}
           outgoingLight = ${scatterFn}(outgoingLight, vWorldPos, cameraPosition, uSun);
@@ -321,8 +323,14 @@ export function createMarineRig(env) {
     ];
   }
 
-  function buildRiggedFishGeo(skel) {
+  function buildRiggedFishGeo(skel, detail = 'high') {
     const { aspect, pedU, headU, thickness, silBot, silTop, bodyBot, bodyTop } = skel;
+    const PRESETS = {
+      high: { segU: 26, segTh: 16, dU: 20, dV: 4, aU: 18, aV: 4, cU: 8, cV: 8, pU: 5, pV: 4 },
+      med:  { segU: 20, segTh: 12, dU: 14, dV: 3, aU: 12, aV: 3, cU: 6, cV: 7, pU: 4, pV: 3 },
+      low:  { segU: 14, segTh: 10, dU: 10, dV: 2, aU: 8,  aV: 2, cU: 5, cV: 6, pU: 3, pV: 3 },
+    };
+    const cfg = PRESETS[detail] || PRESETS.high;
     const boneZ = getFishBoneZ(skel);
     const computeBW = z => {
       if (z >= boneZ[0]) return [0, 0, 1, 0];
@@ -353,19 +361,21 @@ export function createMarineRig(env) {
       return thickness * 0.5 * envW * lerp(0.55, 1.15, hRel * 0.72);
     };
 
-    const pos = [], nrm = [], uvs = [], bones = [], part = [], piv = [], idx = [];
-    const pushV = (x, y, z, nx, ny, nz, u, v, bi, _bw, p4, pv) => {
-      pos.push(x, y, z);
-      nrm.push(nx, ny, nz);
-      uvs.push(u, v);
-      bones.push(bi[0], bi[1], bi[2], bi[3]);
-      part.push(p4[0], p4[1], p4[2], p4[3]);
-      piv.push(pv[0], pv[1], pv[2]);
+    // Part A (Opaque FrontSide Volumetric Body) vs Parts B/C (DoubleSide Semi-Transparent Fins)
+    const posB = [], nrmB = [], uvsB = [], bonesB = [], partB = [], idxB = [];
+    const posF = [], nrmF = [], uvsF = [], bonesF = [], partF = [], pivF = [], idxF = [];
+    const pushVB = (x, y, z, nx, ny, nz, u, v, bi, p4) => {
+      posB.push(x, y, z); nrmB.push(nx, ny, nz); uvsB.push(u, v);
+      bonesB.push(bi[0], bi[1], bi[2], bi[3]); partB.push(p4[0], p4[1], p4[2], p4[3]);
+    };
+    const pushVF = (x, y, z, nx, ny, nz, u, v, bi, p4, pv) => {
+      posF.push(x, y, z); nrmF.push(nx, ny, nz); uvsF.push(u, v);
+      bonesF.push(bi[0], bi[1], bi[2], bi[3]); partF.push(p4[0], p4[1], p4[2], p4[3]);
+      pivF.push(pv[0], pv[1], pv[2]);
     };
 
     // Part A: Watertight 360-degree volumetric trunk from pedU -> 0.985
-    const segU = 36, segTh = 24;
-    const vStartA = 0;
+    const { segU, segTh } = cfg;
     const nv = new THREE.Vector3();
     for (let iu = 0; iu <= segU; iu++) {
       const t = iu / segU;
@@ -391,31 +401,31 @@ export function createMarineRig(env) {
         const vTex = clamp(vm2 + vh2 * 0.90 * s, bb2 + 0.006, bt2 - 0.006);
         const gillMask = gillZone * s01(-0.6, -0.1, s) * s01(0.45, 0.05, s);
         nv.set(c / Math.max(wHalf, 0.02), s / Math.max(yHalf, 0.02), (t - 0.5) * 0.6).normalize();
-        pushV(x, y, z, nv.x, nv.y, nv.z, uClamp, vTex, bw, null, [0, 0, Math.sign(c) || 1, gillMask], [0, 0, 0]);
+        pushVB(x, y, z, nv.x, nv.y, nv.z, uClamp, vTex, bw, [0, 0, Math.sign(c) || 1, gillMask]);
       }
     }
     const strideA = segTh + 1;
     for (let iu = 0; iu < segU; iu++) {
       for (let ia = 0; ia < segTh; ia++) {
-        const a = vStartA + iu * strideA + ia;
+        const a = iu * strideA + ia;
         const b = a + 1, c = a + strideA, d = c + 1;
-        idx.push(a, b, c, b, d, c);
+        idxB.push(a, b, c, b, d, c);
       }
     }
     // Close snout & peduncle caps cleanly
-    const cRearIdx = pos.length / 3;
+    const cRearIdx = posB.length / 3;
     const uR = pedU, bBR = sampleArr(bodyBot, uR), bTR = sampleArr(bodyTop, uR);
-    pushV(0, (0.5 * (bBR + bTR) - 0.5) * aspect, uR - 0.5, 0, 0, -1, pedU + 0.01, 0.5 * (bBR + bTR), computeBW(uR - 0.5), null, [0, 0, 0, 0], [0, 0, 0]);
-    for (let ia = 0; ia < segTh; ia++) idx.push(cRearIdx, vStartA + ia + 1, vStartA + ia);
-    const cFrontIdx = pos.length / 3;
+    pushVB(0, (0.5 * (bBR + bTR) - 0.5) * aspect, uR - 0.5, 0, 0, -1, pedU + 0.01, 0.5 * (bBR + bTR), computeBW(uR - 0.5), [0, 0, 0, 0]);
+    for (let ia = 0; ia < segTh; ia++) idxB.push(cRearIdx, ia + 1, ia);
+    const cFrontIdx = posB.length / 3;
     const uF = 0.985, bBF = sampleArr(bodyBot, uF), bTF = sampleArr(bodyTop, uF);
-    const baseF = vStartA + segU * strideA;
-    pushV(0, (0.5 * (bBF + bTF) - 0.5) * aspect, uF - 0.5, 0, 0, 1, 0.96, 0.5 * (bBF + bTF), computeBW(uF - 0.5), null, [0, 0, 0, 0], [0, 0, 0]);
-    for (let ia = 0; ia < segTh; ia++) idx.push(cFrontIdx, baseF + ia, baseF + ia + 1);
+    const baseF = segU * strideA;
+    pushVB(0, (0.5 * (bBF + bTF) - 0.5) * aspect, uF - 0.5, 0, 0, 1, 0.96, 0.5 * (bBF + bTF), computeBW(uF - 0.5), [0, 0, 0, 0]);
+    for (let ia = 0; ia < segTh; ia++) idxB.push(cFrontIdx, baseF + ia, baseF + ia + 1);
 
-    // Part B1: Dorsal fin strip (embedded gently into dorsal crest -> silTop + 0.015)
+    // Part B1: Dorsal & Anal fin strips
     const addMedianFin = (u0, u1, nxSeg, nySeg, isTop, partCode) => {
-      const vBase = pos.length / 3;
+      const vBase = posF.length / 3;
       for (let iy = 0; iy <= nySeg; iy++) {
         const fy = iy / nySeg;
         for (let ix = 0; ix <= nxSeg; ix++) {
@@ -427,8 +437,7 @@ export function createMarineRig(env) {
             ? lerp(bT - 0.025, sT + 0.015, fy)
             : lerp(bB + 0.025, sB - 0.015, fy);
           const y = (v - 0.5) * aspect;
-          const bw = computeBW(z);
-          pushV(0, y, z, 1, 0, 0, clamp(u, 0, 1), clamp(v, 0, 1), bw, null, [partCode, u * 12.0 + (isTop ? 0 : 1.5), 0, fy], [0, 0, 0]);
+          pushVF(0, y, z, 1, 0, 0, clamp(u, 0, 1), clamp(v, 0, 1), computeBW(z), [partCode, u * 12.0 + (isTop ? 0 : 1.5), 0, fy], [0, 0, 0]);
         }
       }
       const st = nxSeg + 1;
@@ -436,17 +445,17 @@ export function createMarineRig(env) {
         for (let ix = 0; ix < nxSeg; ix++) {
           const a = vBase + iy * st + ix;
           const b = a + 1, c = a + st, d = c + 1;
-          idx.push(a, c, b, b, c, d);
+          idxF.push(a, c, b, b, c, d);
         }
       }
     };
-    addMedianFin(pedU, 0.93, 28, 5, true, 1.0);
-    addMedianFin(pedU, 0.87, 26, 5, false, 1.0);
+    addMedianFin(pedU, 0.93, cfg.dU, cfg.dV, true, 1.0);
+    addMedianFin(pedU, 0.87, cfg.aU, cfg.aV, false, 1.0);
 
     // Part B2: Caudal (tail) fin fan skinned across B4 -> B5 -> B6
     {
-      const nx = 10, ny = 12;
-      const vBase = pos.length / 3;
+      const nx = cfg.cU, ny = cfg.cV;
+      const vBase = posF.length / 3;
       for (let iy = 0; iy <= ny; iy++) {
         const fy = iy / ny;
         for (let ix = 0; ix <= nx; ix++) {
@@ -456,8 +465,7 @@ export function createMarineRig(env) {
           const sB = sampleArr(silBot, u), sT = sampleArr(silTop, u);
           const v = lerp(sB - 0.014, sT + 0.014, fy);
           const y = (v - 0.5) * aspect;
-          const bw = computeBW(z);
-          pushV(0, y, z, 1, 0, 0, clamp(u, 0, 1), clamp(v, 0, 1), bw, null, [0.5, 0, 0, 1 - fx], [0, 0, 0]);
+          pushVF(0, y, z, 1, 0, 0, clamp(u, 0, 1), clamp(v, 0, 1), computeBW(z), [0.5, 0, 0, 1 - fx], [0, 0, 0]);
         }
       }
       const st = nx + 1;
@@ -465,14 +473,14 @@ export function createMarineRig(env) {
         for (let ix = 0; ix < nx; ix++) {
           const a = vBase + iy * st + ix;
           const b = a + 1, c = a + st, d = c + 1;
-          idx.push(a, c, b, b, c, d);
+          idxF.push(a, c, b, b, c, d);
         }
       }
     }
 
     // Part C: True 3D Shoulder-Jointed Left & Right Pectoral Fins anchored onto rounded 3D body wall
     {
-      const segPU = 6, segPV = 5;
+      const segPU = cfg.pU, segPV = cfg.pV;
       const uPec = headU - 0.03;
       const bBP = sampleArr(bodyBot, uPec), bTP = sampleArr(bodyTop, uPec);
       const vMidP = 0.5 * (bBP + bTP), vHalfP = 0.5 * (bTP - bBP);
@@ -481,7 +489,7 @@ export function createMarineRig(env) {
       const bw = computeBW(uPec - 0.5);
       for (let s = 0; s < 2; s++) {
         const sign = s === 0 ? 1 : -1;
-        const pBase = pos.length / 3;
+        const pBase = posF.length / 3;
         const pivPt = [sign * xWall, (vPec - 0.5) * aspect, uPec - 0.5];
         for (let ipv = 0; ipv <= segPV; ipv++) {
           const py = (ipv / segPV) * 2 - 1;
@@ -495,7 +503,7 @@ export function createMarineRig(env) {
             const y = (vFin - 0.5) * aspect;
             const z = uFin - 0.5;
             const radial = Math.hypot((px - 0.38) / 0.68, py);
-            pushV(x, y, z, sign * 0.94, py * 0.20, 0.26, clamp(uFin, 0, 1), clamp(vFin, 0, 1), bw, null, [2.0, radial, sign, px], pivPt);
+            pushVF(x, y, z, sign * 0.94, py * 0.20, 0.26, clamp(uFin, 0, 1), clamp(vFin, 0, 1), bw, [2.0, radial, sign, px], pivPt);
           }
         }
         const st = segPU + 1;
@@ -503,25 +511,31 @@ export function createMarineRig(env) {
           for (let ipu = 0; ipu < segPU; ipu++) {
             const a = pBase + ipv * st + ipu;
             const b = a + 1, c = a + st, d = c + 1;
-            if (sign > 0) idx.push(a, b, c, b, d, c);
-            else idx.push(a, c, b, b, c, d);
+            if (sign > 0) idxF.push(a, b, c, b, d, c);
+            else idxF.push(a, c, b, b, c, d);
           }
         }
       }
     }
 
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
-    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
-    geo.setAttribute('aBone', new THREE.Float32BufferAttribute(bones, 4));
-    geo.setAttribute('aPart', new THREE.Float32BufferAttribute(part, 4));
-    geo.setAttribute('aPivot', new THREE.Float32BufferAttribute(piv, 3));
-    geo.setIndex(idx);
-    return geo;
+    const finalizeGeo = (pA, nA, uvA, bA, ptA, iA, pvA = null) => {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pA, 3));
+      g.setAttribute('normal', new THREE.Float32BufferAttribute(nA, 3));
+      g.setAttribute('uv', new THREE.Float32BufferAttribute(uvA, 2));
+      g.setAttribute('aBone', new THREE.Float32BufferAttribute(bA, 4));
+      g.setAttribute('aPart', new THREE.Float32BufferAttribute(ptA, 4));
+      if (pvA) g.setAttribute('aPivot', new THREE.Float32BufferAttribute(pvA, 3));
+      g.setIndex(iA);
+      return g;
+    };
+    return {
+      bodyGeo: finalizeGeo(posB, nrmB, uvsB, bonesB, partB, idxB),
+      finGeo: finalizeGeo(posF, nrmF, uvsF, bonesF, partF, idxF, pivF),
+    };
   }
 
-  function createRiggedFishMat(tex, skel, { spec = 0.32 } = {}) {
+  function createRiggedFishMat(tex, skel, { spec = 0.32, isBody = false } = {}) {
     const preset = GAIT_PRESETS[skel.gait] || GAIT_PRESETS.carangiform;
     const boneZ = getFishBoneZ(skel);
     const isAng = skel.gait === 'anguilliform';
@@ -531,13 +545,51 @@ export function createMarineRig(env) {
     };
     const uniforms = useFog ? { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...baseUniforms } : baseUniforms;
 
+    const vertBodyDeform = isBody ? `
+          // 鰓蓋 (オペルクラム) のリズミカルな呼吸フレア
+          if (aPart.x < 0.25 && aPart.w > 0.005) {
+            float gill = 0.5 + 0.5 * sin(uTime * 2.5 + aPhase * 6.28318);
+            p.x += aPart.z * gill * 0.022 * aPart.w;
+          }` : `
+          // 背鰭・臀鰭の軟条進行波
+          if (aPart.x > 0.75 && aPart.x < 1.25) {
+            float finW = sin(aSwimPhase * 1.35 - aPart.y);
+            p.x += finW * 0.030 * aPart.w;
+          }
+          // 独立肩関節 (aPivot) まわりの 3D 胸鰭ローイング＋ターン片側制動
+          if (aPart.x > 1.5) {
+            float pSign = aPart.z;
+            float tip01 = aPart.w;
+            float turnBrake = clamp(-aTurnCurv * pSign, -0.35, 1.0);
+            float scullAng = sin(aPecPhase + pSign * 0.25) * (0.42 * ${preset.pecGain.toFixed(2)}) + turnBrake * 0.45 + 0.14;
+            float pitchAng = cos(aPecPhase + pSign * 0.25) * 0.26;
+            vec3 rel = p - aPivot;
+            float cp = cos(pitchAng), sp = sin(pitchAng);
+            rel = vec3(rel.x, rel.y * cp - rel.z * sp, rel.y * sp + rel.z * cp);
+            nLocal = vec3(nLocal.x, nLocal.y * cp - nLocal.z * sp, nLocal.y * sp + nLocal.z * cp);
+            float cy = cos(pSign * scullAng), sy = sin(pSign * scullAng);
+            rel = vec3(rel.x * cy + rel.z * sy, rel.y, -rel.x * sy + rel.z * cy);
+            nLocal = vec3(nLocal.x * cy + nLocal.z * sy, nLocal.y, -nLocal.x * sy + nLocal.z * cy);
+            p = aPivot + rel * mix(1.0, 1.08, tip01 * clamp(turnBrake, 0.0, 1.0));
+          }`;
+
+    const fragAlphaBlock = isBody ? `
+          float alpha = 1.0;` : `
+          float alpha;
+          if (vPart.x > 1.5) {
+            alpha = smoothstep(0.14, 0.56, texel.a) * smoothstep(1.02, 0.42, vPart.y) * smoothstep(0.0, 0.18, vPart.w) * 0.78;
+          } else {
+            alpha = smoothstep(0.16, 0.62, texel.a);
+          }
+          if (alpha < 0.10) discard;`;
+
     return new THREE.ShaderMaterial({
-      side: THREE.DoubleSide,
+      side: isBody ? THREE.FrontSide : THREE.DoubleSide,
       fog: Boolean(useFog),
-      alphaToCoverage: true,
+      alphaToCoverage: !isBody,
       uniforms,
       vertexShader: `attribute vec2 aInstStatic; attribute vec4 aInstAnim;
-        attribute vec4 aBone; attribute vec4 aPart; attribute vec3 aPivot;
+        attribute vec4 aBone; attribute vec4 aPart; ${isBody ? '' : 'attribute vec3 aPivot;'}
         uniform float uTime;
         uniform float uBoneZ[7];
         uniform float uGaitW[7];
@@ -568,33 +620,7 @@ export function createMarineRig(env) {
           float aPecPhase = aInstAnim.w;
           vec3 p = position;
           vec3 nLocal = normal;
-
-          // 鰓蓋 (オペルクラム) のリズミカルな呼吸フレア
-          if (aPart.x < 0.25 && aPart.w > 0.005) {
-            float gill = 0.5 + 0.5 * sin(uTime * 2.5 + aPhase * 6.28318);
-            p.x += aPart.z * gill * 0.022 * aPart.w;
-          }
-          // 背鰭・臀鰭の軟条進行波
-          if (aPart.x > 0.75 && aPart.x < 1.25) {
-            float finW = sin(aSwimPhase * 1.35 - aPart.y);
-            p.x += finW * 0.030 * aPart.w;
-          }
-          // 独立肩関節 (aPivot) まわりの 3D 胸鰭ローイング＋ターン片側制動
-          if (aPart.x > 1.5) {
-            float pSign = aPart.z;
-            float tip01 = aPart.w;
-            float turnBrake = clamp(-aTurnCurv * pSign, -0.35, 1.0);
-            float scullAng = sin(aPecPhase + pSign * 0.25) * (0.42 * ${preset.pecGain.toFixed(2)}) + turnBrake * 0.45 + 0.14;
-            float pitchAng = cos(aPecPhase + pSign * 0.25) * 0.26;
-            vec3 rel = p - aPivot;
-            float cp = cos(pitchAng), sp = sin(pitchAng);
-            rel = vec3(rel.x, rel.y * cp - rel.z * sp, rel.y * sp + rel.z * cp);
-            nLocal = vec3(nLocal.x, nLocal.y * cp - nLocal.z * sp, nLocal.y * sp + nLocal.z * cp);
-            float cy = cos(pSign * scullAng), sy = sin(pSign * scullAng);
-            rel = vec3(rel.x * cy + rel.z * sy, rel.y, -rel.x * sy + rel.z * cy);
-            nLocal = vec3(nLocal.x * cy + nLocal.z * sy, nLocal.y, -nLocal.x * sy + nLocal.z * cy);
-            p = aPivot + rel * mix(1.0, 1.08, tip01 * clamp(turnBrake, 0.0, 1.0));
-          }
+          ${vertBodyDeform}
 
           // 7ボーン剛体連結 FK 脊椎 (B1 重心基準 -> B0 頭部 / B2..B6 尾柄・尾鰭)
           float bx[7]; float bzp[7]; float ba[7];
@@ -645,25 +671,14 @@ export function createMarineRig(env) {
         ${ABSORB_GLSL}
         void main(){
           vec4 texel = texture2D(uMap, vUv);
-          float alpha;
-          if (vPart.x < 0.25) {
-            // 閉じた360度体幹メッシュ: 常に不透明の立体肉厚
-            alpha = 1.0;
-          } else if (vPart.x > 1.5) {
-            // 独立3D胸鰭カード: 柔らかな扇形アルファ
-            alpha = smoothstep(0.14, 0.56, texel.a) * smoothstep(1.02, 0.42, vPart.y) * smoothstep(0.0, 0.18, vPart.w) * 0.78;
-          } else {
-            // 背鰭・臀鰭・尾鰭膜
-            alpha = smoothstep(0.16, 0.62, texel.a);
-          }
-          if (alpha < 0.10) discard;
+          ${fragAlphaBlock}
 
           float eps = 0.0022;
           float lC = dot(texel.rgb, vec3(0.3, 0.59, 0.11));
           float lX = dot(texture2D(uMap, vUv + vec2(eps, 0.0)).rgb, vec3(0.3, 0.59, 0.11));
           float lY = dot(texture2D(uMap, vUv + vec2(0.0, eps)).rgb, vec3(0.3, 0.59, 0.11));
           vec3 n = normalize(vN);
-          if (!gl_FrontFacing) n = -n;
+          ${isBody ? '' : 'if (!gl_FrontFacing) n = -n;'}
           n = normalize(n + vec3(0.0, (lC - lY) * 0.55, (lC - lX) * 0.55));
 
           vec3 V = normalize(cameraPosition - vWorld);
@@ -674,14 +689,15 @@ export function createMarineRig(env) {
           vec3 bounceCol = ${BNC_V3} * max(-n.y, 0.0) * (0.55 + 0.45 * depthFac);
           vec3 lit = col * (${AMB_V3} * (0.56 + 0.44 * skyWrap) + vec3(0.88, 1.0, 1.0) * diff * 0.88 * depthFac + bounceCol);
 
-          vec3 ca = causticRGB(vWorld.xz * 0.065, uTime * 0.46);
-          lit += col * ${CAU_V3} * ca * smoothstep(-0.18, 0.65, n.y) * depthFac * 0.44;
-
-          // 鰭膜の透過サブサーフェス散乱
-          if (vPart.x >= 0.45) {
-            float finBack = pow(clamp(dot(-V, uSun), 0.0, 1.0), 2.2);
-            lit += col * vec3(0.85, 0.96, 1.0) * finBack * 0.36 * depthFac;
+          float sunFace = smoothstep(-0.18, 0.65, n.y);
+          if (sunFace > 0.01 && depthFac > 0.04) {
+            vec3 ca = causticRGB(vWorld.xz * 0.065, uTime * 0.46);
+            lit += col * ${CAU_V3} * ca * sunFace * depthFac * 0.44;
           }
+
+          ${isBody ? '' : `
+          float finBack = pow(clamp(dot(-V, uSun), 0.0, 1.0), 2.2);
+          lit += col * vec3(0.85, 0.96, 1.0) * finBack * 0.36 * depthFac;`}
 
           vec3 H = normalize(uSun + V);
           float ndh = max(dot(n, H), 0.0);
@@ -693,7 +709,7 @@ export function createMarineRig(env) {
           lit += vec3(0.72, 0.96, 1.0) * (scaleGlint * 0.72 + clearcoatSpec * (0.65 + 0.55 * fres));
 
           lit = ${scatterFn}(lit, vWorld, cameraPosition, uSun);
-          gl_FragColor = vec4(lit, clamp(alpha, 0.0, 1.0));
+          gl_FragColor = vec4(lit, ${isBody ? '1.0' : 'clamp(alpha, 0.0, 1.0)'});
           ${useFog ? '#include <fog_fragment>' : ''}
         }`
     });
@@ -705,10 +721,18 @@ export function createMarineRig(env) {
       path = null, speed = 1, wiggle = 9, amp = 0.55, lag = 1.5, wob = 0.35,
       stationary = false, stationaryMode = null, places = null,
     }) {
-      this.geo = buildRiggedFishGeo(skel);
-      this.mat = createRiggedFishMat(tex, skel, { spec });
-      this.mesh = new THREE.InstancedMesh(this.geo, this.mat, count);
-      this.mesh.frustumCulled = false;
+      const detail = (scale >= 0.45 || count <= 12) ? 'high' : (count >= 40 && scale < 0.45) ? 'low' : 'med';
+      const { bodyGeo, finGeo } = buildRiggedFishGeo(skel, detail);
+      this.bodyGeo = bodyGeo;
+      this.finGeo = finGeo;
+      this.bodyMat = createRiggedFishMat(tex, skel, { spec, isBody: true });
+      this.finMat = createRiggedFishMat(tex, skel, { spec, isBody: false });
+      this.bodyMesh = new THREE.InstancedMesh(bodyGeo, this.bodyMat, count);
+      this.finMesh = new THREE.InstancedMesh(finGeo, this.finMat, count);
+      this.finMesh.instanceMatrix = this.bodyMesh.instanceMatrix;
+      this.bodyMesh.frustumCulled = false;
+      this.finMesh.frustumCulled = false;
+      this.mesh = this.bodyMesh;
       this.skel = skel;
       this.path = path;
       this.speed = speed;
@@ -780,10 +804,13 @@ export function createMarineRig(env) {
         }
       }
 
+      const statAttr = new THREE.InstancedBufferAttribute(statArr, 2);
       this.animAttr = new THREE.InstancedBufferAttribute(animArr, 4);
-      this.geo.setAttribute('aInstStatic', new THREE.InstancedBufferAttribute(statArr, 2));
-      this.geo.setAttribute('aInstAnim', this.animAttr);
-      scene.add(this.mesh);
+      this.bodyGeo.setAttribute('aInstStatic', statAttr);
+      this.bodyGeo.setAttribute('aInstAnim', this.animAttr);
+      this.finGeo.setAttribute('aInstStatic', statAttr);
+      this.finGeo.setAttribute('aInstAnim', this.animAttr);
+      scene.add(this.bodyMesh, this.finMesh);
       this.prevT = -1;
       this._tmpA = new THREE.Vector3();
       this._tmpB = new THREE.Vector3();
@@ -1077,6 +1104,17 @@ export function createMarineRig(env) {
     }
 
     const N = 12;
+    const caraIM = new THREE.InstancedMesh(caraGeo, crabMat, N);
+    const antIM = new THREE.InstancedMesh(antGeo, crabMat, N * 2);
+    const clawArmIM = new THREE.InstancedMesh(clawArmGeo, crabMat, N * 2);
+    const palmIM = new THREE.InstancedMesh(palmGeo, crabMat, N * 2);
+    const dactylIM = new THREE.InstancedMesh(dactylGeo, crabMat, N * 2);
+    const merusIM = new THREE.InstancedMesh(merusGeo, crabMat, N * 6);
+    const lowerLegIM = new THREE.InstancedMesh(lowerLegGeo, crabMat, N * 6);
+    const allCrabIM = [caraIM, antIM, clawArmIM, palmIM, dactylIM, merusIM, lowerLegIM];
+    allCrabIM.forEach(im => { im.frustumCulled = false; });
+    scene.add(...allCrabIM);
+
     const crabs = [];
     const rPos = new THREE.Vector3(), rNrm = new THREE.Vector3();
     for (let i = 0; i < N; i++) {
@@ -1093,13 +1131,12 @@ export function createMarineRig(env) {
       const root = new THREE.Group();
       const scale = R(0.68, 0.92);
       root.scale.setScalar(scale);
-      const bodyGrp = new THREE.Group();
-      bodyGrp.add(new THREE.Mesh(caraGeo, crabMat));
+      const bodyGrp = new THREE.Object3D();
       root.add(bodyGrp);
 
       // 2 antennae
       const ants = [-1, 1].map(sgn => {
-        const m = new THREE.Mesh(antGeo, crabMat);
+        const m = new THREE.Object3D();
         m.position.set(sgn * 0.022, 0.036, 0.17);
         m.rotation.set(0.15, sgn * 0.25, 0);
         bodyGrp.add(m);
@@ -1108,15 +1145,12 @@ export function createMarineRig(env) {
 
       // 2 articulated 5-joint chelipeds + hinged pincer
       const claws = [-1, 1].map(sgn => {
-        const shoulder = new THREE.Group();
+        const shoulder = new THREE.Object3D();
         shoulder.position.set(sgn * 0.125, 0.01, 0.135);
-        shoulder.add(new THREE.Mesh(clawArmGeo, crabMat));
-        const wrist = new THREE.Group();
+        const wrist = new THREE.Object3D();
         wrist.position.set(0, 0, 0.17);
-        wrist.add(new THREE.Mesh(palmGeo, crabMat));
-        const pincer = new THREE.Group();
+        const pincer = new THREE.Object3D();
         pincer.position.set(0, 0.012, 0.06);
-        pincer.add(new THREE.Mesh(dactylGeo, crabMat));
         wrist.add(pincer);
         shoulder.add(wrist);
         bodyGrp.add(shoulder);
@@ -1125,12 +1159,10 @@ export function createMarineRig(env) {
 
       // 6 articulated IK leg hierarchies
       const legs = legConfigs.map(cfg => {
-        const hipPivot = new THREE.Group();
+        const hipPivot = new THREE.Object3D();
         hipPivot.position.set(cfg.hx, cfg.hy, cfg.hz);
-        hipPivot.add(new THREE.Mesh(merusGeo, crabMat));
-        const kneePivot = new THREE.Group();
+        const kneePivot = new THREE.Object3D();
         kneePivot.position.set(0, 0, L1);
-        kneePivot.add(new THREE.Mesh(lowerLegGeo, crabMat));
         hipPivot.add(kneePivot);
         root.add(hipPivot);
         const initFx = w0.x + cfg.restFootX * scale, initFz = w0.z + cfg.restFootZ * scale;
@@ -1142,7 +1174,6 @@ export function createMarineRig(env) {
         };
       });
 
-      scene.add(root);
       const initA = R(0, 6.283);
       crabs.push({
         root, bodyGrp, ants, claws, legs, scale,
@@ -1164,7 +1195,7 @@ export function createMarineRig(env) {
     function update(t) {
       const dt = prevT < 0 ? 0.016 : Math.min(Math.max(t - prevT, 0), 0.1);
       prevT = t;
-      crabs.forEach(cr => {
+      crabs.forEach((cr, ci) => {
         const cycDur = cr.walkDur + cr.pauseDur;
         const uCyc = (t / cycDur + cr.cycOff) % 1.0;
         const isWalking = cr.totalLen > 0.15 && uCyc < (cr.walkDur / cycDur);
@@ -1207,7 +1238,8 @@ export function createMarineRig(env) {
         yawQ.setFromAxisAngle(up, Math.atan2(cr.headDir.x, cr.headDir.z));
         cr.root.quaternion.copy(iq).multiply(yawQ);
         cr.bodyGrp.position.y = Math.sin(cr.clawPhase * 1.4) * 0.006;
-        cr.root.updateMatrixWorld(true);
+        cr.root.updateMatrix();
+        cr.root.matrixWorld.copy(cr.root.matrix);
         invMat.copy(cr.root.matrixWorld).invert();
         cr.livePos.copy(cr.root.position);
 
@@ -1268,7 +1300,21 @@ export function createMarineRig(env) {
           qKnee.setFromUnitVectors(zFwd, dir2);
           l.kneePivot.quaternion.copy(qHip).invert().multiply(qKnee);
         }
+
+        cr.root.updateMatrixWorld(true);
+        caraIM.setMatrixAt(ci, cr.bodyGrp.matrixWorld);
+        cr.ants.forEach((a, ai) => antIM.setMatrixAt(ci * 2 + ai, a.matrixWorld));
+        cr.claws.forEach((cl, ki) => {
+          clawArmIM.setMatrixAt(ci * 2 + ki, cl.shoulder.matrixWorld);
+          palmIM.setMatrixAt(ci * 2 + ki, cl.wrist.matrixWorld);
+          dactylIM.setMatrixAt(ci * 2 + ki, cl.pincer.matrixWorld);
+        });
+        cr.legs.forEach((l, li) => {
+          merusIM.setMatrixAt(ci * 6 + li, l.hipPivot.matrixWorld);
+          lowerLegIM.setMatrixAt(ci * 6 + li, l.kneePivot.matrixWorld);
+        });
       });
+      allCrabIM.forEach(im => { im.instanceMatrix.needsUpdate = true; });
     }
     update(0);
     return {

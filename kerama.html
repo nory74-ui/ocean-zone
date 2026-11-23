@@ -129,12 +129,13 @@ import { createMarineRig } from './marine-rig.js';
 
 // ---------------------------------------------------------------- renderer & Kerama Blue scene
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.setSize(innerWidth, innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.98;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false;
 document.body.prepend(renderer.domElement);
 
 const SURF = 20.0;
@@ -187,7 +188,7 @@ const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, {
 });
 const composer = new EffectComposer(renderer, rt);
 composer.addPass(new RenderPass(scene, camera));
-const bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.18, 0.56, 0.84);
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(Math.max(1, innerWidth >> 1), Math.max(1, innerHeight >> 1)), 0.18, 0.56, 0.84);
 composer.addPass(bloomPass);
 
 const underwaterLensPass = new ShaderPass({
@@ -283,21 +284,19 @@ const CAUSTIC_GLSL = /* glsl */`
 float causticRidge(vec2 uv, float t){
   vec2 p = mod(uv * 6.28318, 6.28318) - 250.0;
   vec2 i = p; float c = 1.0; float inten = 0.0042;
-  for (int n = 0; n < 5; n++) {
+  for (int n = 0; n < 4; n++) {
     float tt = t * (1.0 - (3.4 / float(n + 1)));
     i = p + vec2(cos(tt - i.x) + sin(tt + i.y), sin(tt - i.y) + cos(tt + i.x));
     c += 1.0 / max(0.001, length(vec2(p.x / (sin(i.x + tt) / inten), p.y / (cos(i.y + tt) / inten))));
   }
-  c /= 5.0;
+  c /= 4.0;
   c = max(0.0, 1.16 - pow(max(c, 0.0), 1.42));
   return clamp(pow(c, 9.5) * 1.45, 0.0, 2.6);
 }
 vec3 causticRGB(vec2 uv, float t){
   vec2 d = vec2(0.0085, 0.0055);
-  float r = causticRidge(uv + d, t) * 0.74 + causticRidge(uv * 1.95 + d * 1.2, t * 1.35) * 0.26;
-  float g = causticRidge(uv, t) * 0.74 + causticRidge(uv * 1.95, t * 1.35) * 0.26;
-  float b = causticRidge(uv - d, t) * 0.74 + causticRidge(uv * 1.95 - d * 1.2, t * 1.35) * 0.26;
-  return vec3(r, g, b);
+  float hi = causticRidge(uv * 1.95, t * 1.35) * 0.26;
+  return vec3(causticRidge(uv + d, t) * 0.74 + hi, causticRidge(uv, t) * 0.74 + hi, causticRidge(uv - d, t) * 0.74 + hi);
 }`;
 
 // 方向・深度成層型 ケラマブルー光学散乱モデル (skyMat と完全連続な遠方漸近)
@@ -1661,7 +1660,9 @@ async function initWorld() {
       const s = R(1.8, 4.8);
       rockSpecs.push({ x, y: floorH(x, z) - s * 0.2, z, sx: s * R(0.9, 1.4), sy: s * R(0.5, 1.0), sz: s * R(0.9, 1.4) });
     }
+    rockGeo.computeBoundingSphere();
     const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockSpecs.length);
+    const rockBounds = [];
     rocks.castShadow = true; rocks.receiveShadow = true;
     for (let i = 0; i < rockSpecs.length; i++) {
       const rk = rockSpecs[i];
@@ -1670,6 +1671,8 @@ async function initWorld() {
       dummy.scale.set(rk.sx, rk.sy, rk.sz);
       dummy.updateMatrix();
       rocks.setMatrixAt(i, dummy.matrix);
+      const maxR = Math.max(rk.sx, rk.sy, rk.sz) * 1.55;
+      rockBounds.push({ x: rk.x, z: rk.z, r2: maxR * maxR, mat: dummy.matrix.clone() });
     }
     rocks.instanceMatrix.needsUpdate = true;
     rocks.updateMatrixWorld(true);
@@ -1678,11 +1681,42 @@ async function initWorld() {
 
     const rc = new THREE.Raycaster(), rcOrig = new THREE.Vector3(), rcDown = new THREE.Vector3(0, -1, 0);
     const surfaceMeshes = [rocks, sandMesh];
-    function rayHeight(x, z) {
+    const probeRock = new THREE.Mesh(rockGeo, rockMat);
+    probeRock.matrixAutoUpdate = false;
+    function rayHeightExact(x, z) {
+      let bestY = floorH(x, z);
       rcOrig.set(x, 30, z);
       rc.set(rcOrig, rcDown);
-      const hits = rc.intersectObjects(surfaceMeshes, false);
-      return hits.length ? hits[0].point.y : floorH(x, z);
+      for (let i = 0; i < rockBounds.length; i++) {
+        const rb = rockBounds[i];
+        const dx = x - rb.x, dz = z - rb.z;
+        if (dx * dx + dz * dz > rb.r2) continue;
+        probeRock.matrixWorld.copy(rb.mat);
+        const hits = rc.intersectObject(probeRock, false);
+        if (hits.length && hits[0].point.y > bestY) bestY = hits[0].point.y;
+      }
+      return bestY;
+    }
+    const H_RES = 0.125, H_HALF = 44, H_N = Math.ceil((H_HALF * 2) / H_RES) + 2;
+    const hGrid = new Float32Array(H_N * H_N);
+    hGrid.fill(NaN);
+    function sampleHGrid(ix, iz) {
+      const idx = iz * H_N + ix;
+      let y = hGrid[idx];
+      if (y !== y) {
+        y = rayHeightExact(ix * H_RES - H_HALF, iz * H_RES - H_HALF);
+        hGrid[idx] = y;
+      }
+      return y;
+    }
+    function rayHeight(x, z) {
+      const fx = (x + H_HALF) / H_RES, fz = (z + H_HALF) / H_RES;
+      if (fx < 0 || fz < 0 || fx >= H_N - 1 || fz >= H_N - 1) return rayHeightExact(x, z);
+      const ix = fx | 0, iz = fz | 0;
+      const tx = fx - ix, tz = fz - iz;
+      const y00 = sampleHGrid(ix, iz), y10 = sampleHGrid(ix + 1, iz);
+      const y01 = sampleHGrid(ix, iz + 1), y11 = sampleHGrid(ix + 1, iz + 1);
+      return (y00 * (1 - tx) + y10 * tx) * (1 - tz) + (y01 * (1 - tx) + y11 * tx) * tz;
     }
     function surfaceAt(x, z, outPos, outNrm) {
       const y = rayHeight(x, z);
@@ -1807,6 +1841,8 @@ async function initWorld() {
         return o.set(x, Math.max(floorH(x, z) + 2.8, rayHeight(x, z) + 2.2, 5.2) + Math.sin(t * 0.14) * 0.28, z);
       },
     };
+
+    renderer.shadowMap.needsUpdate = true;
 
     const loading = document.getElementById('loading');
     loading.style.opacity = 0;
@@ -2111,7 +2147,7 @@ function onResize() {
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
   composer.setSize(innerWidth, innerHeight);
-  bloomPass.setSize(innerWidth, innerHeight);
+  bloomPass.setSize(Math.max(1, innerWidth >> 1), Math.max(1, innerHeight >> 1));
   underwaterLensPass.uniforms.uRes.value.set(innerWidth, innerHeight);
   updatePointScale();
 }
