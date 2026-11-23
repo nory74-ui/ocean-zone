@@ -1,0 +1,1719 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>知床・羅臼 — OCEAN ZONE</title>
+<style>
+  html, body {
+    margin: 0; height: 100%; overflow: hidden; background: #041d29;
+    font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", sans-serif;
+    user-select: none; color: #e6f9ff;
+  }
+  canvas { display: block; touch-action: none; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  #vignette {
+    position: fixed; inset: 0; pointer-events: none;
+    background: radial-gradient(ellipse at center, transparent 52%, rgba(2, 14, 24, 0.50) 100%);
+  }
+  #intro {
+    position: fixed; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; pointer-events: none;
+    transition: opacity 2.8s ease; text-shadow: 0 2px 28px rgba(0, 18, 28, 0.85);
+  }
+  #intro h1 {
+    font-weight: 200; letter-spacing: 0.65em; margin: 0 0 12px 0.65em;
+    font-size: clamp(28px, 5vw, 56px);
+  }
+  #intro p {
+    opacity: 0.85; letter-spacing: 0.28em; font-size: 13px; font-weight: 300; margin: 0;
+  }
+  #loading {
+    position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    background: #041d29; color: #a8f4f8; letter-spacing: 0.26em; font-size: 13px;
+    transition: opacity 1.1s ease; z-index: 20; pointer-events: none;
+  }
+  #guideLayer {
+    position: fixed; inset: 0; pointer-events: none; overflow: hidden;
+    opacity: 0; transition: opacity 0.4s ease;
+  }
+  #guideLayer.on { opacity: 1; }
+  .tag {
+    position: absolute; transform: translate(-50%, -100%);
+    max-width: 240px; white-space: normal; line-height: 1.35;
+    background: rgba(4, 28, 38, 0.72); border: 1px solid rgba(156, 244, 248, 0.36);
+    backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+    padding: 5px 10px; border-radius: 10px;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.36);
+    transition: opacity 0.2s ease;
+  }
+  .tag b { font-size: 12px; font-weight: 500; color: #f0fcff; display: block; letter-spacing: 0.06em; }
+  .tag span { font-size: 10px; color: #9eeaf0; letter-spacing: 0.03em; }
+  .ui {
+    position: fixed; left: 18px; right: 18px; bottom: 16px;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+    transition: opacity 1.1s ease; z-index: 10; pointer-events: none;
+  }
+  .ui-group { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; pointer-events: auto; }
+  #hint {
+    color: rgba(210, 246, 248, 0.68); font-size: 11px; letter-spacing: 0.14em; margin-right: 6px;
+  }
+  button {
+    background: rgba(5, 32, 44, 0.60); border: 1px solid rgba(156, 240, 248, 0.28);
+    color: #e6fbff; padding: 7px 13px; border-radius: 999px; cursor: pointer; font-size: 12px;
+    letter-spacing: 0.04em; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    transition: background 0.25s, border-color 0.25s, transform 0.15s;
+  }
+  button:hover { background: rgba(20, 96, 118, 0.74); border-color: rgba(176, 248, 255, 0.58); }
+  button.active {
+    background: rgba(34, 146, 168, 0.70); border-color: rgba(170, 250, 255, 0.88); color: #ffffff;
+  }
+  body.idle .ui, body.idle #zoneInfo { opacity: 0; }
+  body.idle canvas { cursor: none; }
+  #zoneInfo {
+    position: fixed; left: 18px; top: 16px; max-width: min(660px, calc(100vw - 36px));
+    background: rgba(4, 28, 38, 0.60); border: 1px solid rgba(156, 244, 248, 0.28);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    padding: 8px 14px; border-radius: 12px; font-size: 12px; line-height: 1.5;
+    color: #e6fbff; letter-spacing: 0.03em; pointer-events: none;
+    transition: opacity 1.1s ease; z-index: 10;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+  }
+  #error {
+    position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    color: #cff6ff; text-align: center; line-height: 2; z-index: 30; background: #041d29;
+  }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="loading">知床・羅臼 — 流氷と翡翠の海を読み込んでいます…</div>
+<div id="vignette"></div>
+<div id="guideLayer"></div>
+<div id="zoneInfo">🌊 知床・羅臼 — 流氷の割れ目から翡翠色の光が降り注ぎ、羅臼昆布林と冷水性生物が命を繋ぐオホーツクの海</div>
+<div id="intro">
+  <h1>知床・羅臼</h1>
+  <p>北海道 知床国立公園・オホーツク海／根室海峡</p>
+</div>
+<div class="ui">
+  <div class="ui-group">
+    <span id="hint">ドラッグで見回す</span>
+    <button data-mode="auto" class="active">🌊 自動遊泳</button>
+    <button data-mode="ice">🧊 流氷直下</button>
+    <button data-mode="konbu">🌿 羅臼昆布林</button>
+    <button data-mode="deep">❄️ 根室海峡斜面</button>
+  </div>
+  <div class="ui-group">
+    <button id="guideBtn">🐟 生き物ガイド</button>
+    <button id="soundBtn">🔇 サウンド</button>
+    <button id="fsBtn">⛶ 全画面</button>
+    <button id="backSelectBtn">🗺 海域選択</button>
+  </div>
+</div>
+<div id="error">3Dを読み込めませんでした。<br>WebGL 対応ブラウザと接続をご確認ください。</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { createMarineRig } from './marine-rig.js';
+
+// ---------------------------------------------------------------- renderer & Okhotsk Ice IBL scene
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 0.96;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.prepend(renderer.domElement);
+
+const SURF = 24.0;
+const SUN_DIR = new THREE.Vector3(-0.24, 1.0, -0.18).normalize();
+const scene = new THREE.Scene();
+
+// HDR 環境マップ IBL (PMREMGenerator: 氷間シアン天頂・翡翠中層・火山岩反射・根室海峡深青)
+{
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const envScene = new THREE.Scene();
+  const envGeo = new THREE.SphereGeometry(40, 32, 24);
+  const envMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide,
+    uniforms: { uSun: { value: SUN_DIR } },
+    vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `uniform vec3 uSun; varying vec3 vDir;
+      void main(){
+        vec3 d = normalize(vDir);
+        float up = d.y;
+        float sunD = max(dot(d, uSun), 0.0);
+        vec3 zenith = vec3(0.75, 1.05, 1.15);
+        vec3 mid = vec3(0.05, 0.42, 0.48);
+        vec3 deep = vec3(0.01, 0.08, 0.20);
+        vec3 rockBounce = vec3(0.08, 0.26, 0.30);
+        vec3 col = up > 0.0
+          ? mix(mid, zenith, smoothstep(0.0, 0.72, up))
+          : mix(mid, mix(rockBounce, deep, smoothstep(-0.1, -0.82, up) * smoothstep(-0.2, 0.7, d.x)), smoothstep(0.0, -0.62, up));
+        col += vec3(0.95, 1.30, 1.38) * pow(sunD, 16.0) * 1.35;
+        col += vec3(0.32, 0.80, 0.86) * pow(sunD, 4.0) * 0.42;
+        gl_FragColor = vec4(col, 1.0);
+      }`
+  });
+  envScene.add(new THREE.Mesh(envGeo, envMat));
+  const envRT = pmrem.fromScene(envScene, 0.04);
+  scene.environment = envRT.texture;
+  envMat.dispose();
+  envGeo.dispose();
+  pmrem.dispose();
+}
+
+const camera = new THREE.PerspectiveCamera(58, innerWidth / innerHeight, 0.12, 950);
+camera.rotation.order = 'YXZ';
+
+const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, {
+  type: THREE.HalfFloatType,
+  samples: 4,
+});
+const composer = new EffectComposer(renderer, rt);
+composer.addPass(new RenderPass(scene, camera));
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.20, 0.56, 0.80);
+composer.addPass(bloomPass);
+
+const underwaterLensPass = new ShaderPass({
+  uniforms: {
+    tDiffuse: { value: null },
+    uTime: { value: 0 },
+    uSunScreen: { value: new THREE.Vector2(0.5, 0.9) },
+    uSunVis: { value: 0.0 },
+    uRes: { value: new THREE.Vector2(innerWidth, innerHeight) },
+  },
+  vertexShader: `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+  fragmentShader: `uniform sampler2D tDiffuse;
+    uniform float uTime, uSunVis;
+    uniform vec2 uSunScreen, uRes;
+    varying vec2 vUv;
+    float hash12(vec2 p){
+      vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+      p3 += dot(p3, p3.yzx + 33.33);
+      return fract((p3.x + p3.y) * p3.z);
+    }
+    void main(){
+      vec2 c = vUv - 0.5;
+      float r2 = dot(c, c);
+      vec2 wave = vec2(sin(vUv.y * 12.0 + uTime * 1.05), cos(vUv.x * 10.0 - uTime * 0.86)) * 0.00026;
+      vec2 disp = c * (0.0017 * r2);
+      vec3 col;
+      col.r = texture2D(tDiffuse, clamp(vUv + wave + disp, 0.001, 0.999)).r;
+      col.g = texture2D(tDiffuse, clamp(vUv + wave, 0.001, 0.999)).g;
+      col.b = texture2D(tDiffuse, clamp(vUv + wave - disp, 0.001, 0.999)).b;
+
+      if (uSunVis > 0.01) {
+        vec2 rayStep = (uSunScreen - vUv) * 0.105;
+        vec2 suv = vUv;
+        float shaft = 0.0;
+        float w = 1.0;
+        for (int i = 0; i < 8; i++) {
+          suv += rayStep;
+          vec3 s = texture2D(tDiffuse, clamp(suv, 0.001, 0.999)).rgb;
+          float lum = dot(s, vec3(0.2126, 0.7152, 0.0722));
+          shaft += max(lum - 0.68, 0.0) * w;
+          w *= 0.84;
+        }
+        float sunHalo = exp(-length((vUv - uSunScreen) * vec2(uRes.x / max(uRes.y, 1.0), 1.0)) * 2.5);
+        float anamorphic = exp(-abs(vUv.y - uSunScreen.y) * 26.0) * exp(-abs(vUv.x - uSunScreen.x) * 2.2);
+        col += vec3(0.28, 0.78, 0.82) * (shaft * 0.072 + sunHalo * 0.068) * uSunVis;
+        col += vec3(0.42, 0.90, 0.94) * anamorphic * 0.12 * uSunVis;
+      }
+
+      col = mix(col, smoothstep(vec3(0.0), vec3(1.02), col), 0.14);
+      col += (hash12(gl_FragCoord.xy + fract(uTime) * 100.0) - 0.5) * 0.005;
+      gl_FragColor = vec4(max(col, 0.0), 1.0);
+    }`,
+});
+composer.addPass(underwaterLensPass);
+composer.addPass(new OutputPass());
+
+const T = underwaterLensPass.uniforms.uTime;
+
+function mulberry32(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+const rand = mulberry32(20261123);
+const R = (a, b) => a + (b - a) * rand();
+
+// ---------------------------------------------------------------- seabed & 3 zones topology
+// Zone 1 (流氷直下リード): center (-1, -1), Zone 2 (羅臼昆布林): (-12, +7), Zone 3 (根室海峡斜面): (+11, -3) -> 東側深海へ急落
+function gauss2(x, z, cx, cz, sx, sz) {
+  const dx = (x - cx) / sx, dz = (z - cz) / sz;
+  return Math.exp(-(dx * dx + dz * dz));
+}
+
+function floorH(x, z) {
+  const r = Math.hypot(x, z);
+  const sandWave =
+    0.75 * Math.sin(x * 0.048 + 0.5) * Math.cos(z * 0.042) +
+    0.34 * Math.sin((x * 0.7 + z) * 0.095) +
+    0.10 * Math.sin(x * 0.22 - z * 0.19);
+  const kelpShelf = 4.4 * gauss2(x, z, -12, 7, 11.5, 11.0);
+  const straitShoulder = 4.2 * gauss2(x, z, 10.5, -3.5, 6.8, 12.0);
+  const northPatch = 2.6 * gauss2(x, z, -5, -14, 8.5, 7.5);
+  const straitDrop = -15.6 * (0.5 + 0.5 * Math.tanh((x - 15.8 + Math.sin(z * 0.20) * 1.6) * 0.64));
+  const outerRim = x > 14 ? 0 : Math.max(0, r - 66) * 0.14;
+  return -1.4 + sandWave + kelpShelf + straitShoulder + northPatch + straitDrop + outerRim;
+}
+
+const CAUSTIC_GLSL = /* glsl */`
+float causticRidge(vec2 uv, float t){
+  vec2 p = mod(uv * 6.28318, 6.28318) - 250.0;
+  vec2 i = p; float c = 1.0; float inten = 0.0044;
+  for (int n = 0; n < 5; n++) {
+    float tt = t * (1.0 - (3.4 / float(n + 1)));
+    i = p + vec2(cos(tt - i.x) + sin(tt + i.y), sin(tt - i.y) + cos(tt + i.x));
+    c += 1.0 / max(0.001, length(vec2(p.x / (sin(i.x + tt) / inten), p.y / (cos(i.y + tt) / inten))));
+  }
+  c /= 5.0;
+  c = max(0.0, 1.15 - pow(max(c, 0.0), 1.42));
+  return clamp(pow(c, 9.5) * 1.35, 0.0, 2.4);
+}
+vec3 causticRGB(vec2 uv, float t){
+  vec2 d = vec2(0.008, 0.005);
+  float r = causticRidge(uv + d, t) * 0.74 + causticRidge(uv * 1.9 + d * 1.2, t * 1.3) * 0.26;
+  float g = causticRidge(uv, t) * 0.74 + causticRidge(uv * 1.9, t * 1.3) * 0.26;
+  float b = causticRidge(uv - d, t) * 0.74 + causticRidge(uv * 1.9 - d * 1.2, t * 1.3) * 0.26;
+  return vec3(r, g, b);
+}`;
+
+// オホーツク海・知床 氷海光学散乱モデル (skyMat と完全連続な遠方収束)
+const ABSORB_GLSL = /* glsl */`
+vec3 okhotskSkyAt(vec3 d, vec3 sunDir){
+  vec3 upScatter = vec3(0.11, 0.54, 0.66);
+  vec3 midScatter = vec3(0.024, 0.26, 0.36);
+  vec3 deepScatter = vec3(0.008, 0.065, 0.18);
+  vec3 col = mix(midScatter, upScatter, smoothstep(-0.04, 0.45, d.y));
+  col = mix(col, deepScatter, smoothstep(-0.01, -0.34, d.y));
+  float cosT = dot(d, sunDir);
+  float g = 0.66;
+  float hg = (1.0 - g * g) / (4.0 * 3.14159 * pow(max(1.0 + g * g - 2.0 * g * cosT, 0.06), 1.5));
+  col += vec3(0.20, 0.68, 0.74) * clamp(hg * 0.88, 0.0, 1.6) * 0.34;
+  return col;
+}
+vec3 okhotskOpticalScatter(vec3 col, vec3 worldPos, vec3 camPos, vec3 sunDir){
+  vec3 dv = worldPos - camPos;
+  float dist = length(dv);
+  vec3 V = dv / max(dist, 0.0001);
+  // 寒冷プランクトン豊かな翡翠エメラルド水の吸収 (赤・紫を少し早めに、緑青を長く透過)
+  vec3 att = exp(-dist * vec3(0.056, 0.014, 0.011));
+  float depthAtt = exp(-max(24.0 - mix(camPos.y, worldPos.y, 0.45), 0.0) * 0.022);
+  vec3 horizon = okhotskSkyAt(V, sunDir);
+  vec3 localDeep = vec3(0.008, 0.065, 0.18);
+  float localDeepMix = smoothstep(1.0, -7.5, worldPos.y) * smoothstep(140.0, 45.0, dist);
+  vec3 fogTarget = mix(horizon, localDeep, localDeepMix * (1.0 - smoothstep(-0.05, 0.45, V.y) * 0.8)) * depthAtt;
+  float scatterFac = 1.0 - exp(-dist * 0.0145);
+  float farFade = smoothstep(100.0, 188.0, dist);
+  vec3 scattered = mix(col * att + fogTarget * (1.0 - att.g) * 0.20, fogTarget, scatterFac);
+  return mix(scattered, horizon, farFade);
+}`;
+
+// ---------------------------------------------------------------- lights & Okhotsk sky dome
+scene.add(new THREE.HemisphereLight(0x9eeef2, 0x164c5a, 0.88));
+const sunLight = new THREE.DirectionalLight(0xe4fcff, 2.05);
+sunLight.position.copy(SUN_DIR).multiplyScalar(64);
+sunLight.castShadow = true;
+sunLight.shadow.mapSize.set(2048, 2048);
+sunLight.shadow.camera.near = 5;
+sunLight.shadow.camera.far = 135;
+sunLight.shadow.camera.left = -45;
+sunLight.shadow.camera.right = 45;
+sunLight.shadow.camera.top = 45;
+sunLight.shadow.camera.bottom = -45;
+sunLight.shadow.bias = -0.0006;
+sunLight.shadow.normalBias = 0.04;
+scene.add(sunLight);
+
+{
+  const skyMat = new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: { uSun: { value: SUN_DIR } },
+    vertexShader: `varying vec3 vDir; void main(){ vDir = normalize(position);
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+    fragmentShader: `uniform vec3 uSun; varying vec3 vDir;
+      ${ABSORB_GLSL}
+      void main(){
+        gl_FragColor = vec4(okhotskSkyAt(normalize(vDir), uSun), 1.0);
+      }`
+  });
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(750, 32, 16), skyMat);
+  sky.renderOrder = -1;
+  sky.onBeforeRender = () => sky.position.copy(camera.position);
+  scene.add(sky);
+}
+
+// ---------------------------------------------------------------- Gerstner open-lead water surface (Snell's window)
+{
+  const surfGeo = new THREE.PlaneGeometry(420, 420, 120, 120);
+  surfGeo.rotateX(Math.PI / 2);
+  const surfMat = new THREE.ShaderMaterial({
+    side: THREE.DoubleSide, fog: false,
+    uniforms: { uTime: T, uSun: { value: SUN_DIR } },
+    vertexShader: `uniform float uTime;
+      varying vec3 vWorld;
+      vec3 gerstner(vec2 pos, float t, vec2 d, float amp, float k, float spd){
+        float ph = dot(d, pos) * k - t * spd;
+        return vec3(d.x * amp * 0.5 * cos(ph), amp * sin(ph), d.y * amp * 0.5 * cos(ph));
+      }
+      void main(){
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        float edgeAtt = smoothstep(200.0, 110.0, length(wp.xz - cameraPosition.xz));
+        vec3 disp = vec3(0.0);
+        disp += gerstner(wp.xz, uTime, normalize(vec2(0.82, 0.57)), 0.16, 0.32, 1.15);
+        disp += gerstner(wp.xz, uTime, normalize(vec2(-0.55, 0.83)), 0.13, 0.44, 1.40);
+        disp += gerstner(wp.xz, uTime, normalize(vec2(0.28, -0.96)), 0.08, 0.66, 1.75);
+        wp.xyz += disp * edgeAtt;
+        vWorld = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }`,
+    fragmentShader: `uniform float uTime; uniform vec3 uSun; varying vec3 vWorld;
+      ${CAUSTIC_GLSL}
+      ${ABSORB_GLSL}
+      float rippleH(vec2 p, float t){
+        return sin(dot(p, vec2(0.26, 0.18)) - t * 1.15) * 0.16
+             + sin(dot(p, vec2(-0.24, 0.36)) - t * 1.40) * 0.13
+             + sin(dot(p, vec2(0.18, -0.63)) - t * 1.75) * 0.08
+             + cos(dot(p, vec2(-1.4, 1.1)) - t * 2.4) * 0.04
+             + sin(dot(p, vec2(3.1, -2.5)) + t * 3.1) * 0.016;
+      }
+      void main(){
+        vec3 V = normalize(vWorld - cameraPosition);
+        vec2 p = vWorld.xz;
+        float e = 0.08;
+        float h0 = rippleH(p, uTime);
+        float dHx = (h0 - rippleH(p + vec2(e, 0.0), uTime)) / e;
+        float dHz = (h0 - rippleH(p + vec2(0.0, e), uTime)) / e;
+        vec3 N = normalize(vec3(dHx * 0.34, -1.0, dHz * 0.34));
+        float cosI = clamp(dot(-V, N), 0.0, 1.0);
+        float fres = pow(1.0 - cosI, 4.2);
+        float win = smoothstep(0.61, 0.72, cosI);
+        vec3 c = causticRGB(p * 0.025, uTime * 0.40);
+
+        vec3 reflCol = mix(vec3(0.02, 0.22, 0.30), vec3(0.06, 0.36, 0.44), fres) + c * vec3(0.08, 0.20, 0.24);
+        vec3 refrDir = normalize(V + N * 0.22);
+        vec3 skyIn = mix(vec3(0.46, 0.84, 0.94), vec3(0.88, 0.96, 1.00), 0.36) + c * vec3(0.22, 0.32, 0.38);
+        vec3 col = mix(reflCol, skyIn, win * (1.0 - fres * 0.52));
+        float sunDot = max(dot(refrDir, uSun), 0.0);
+        col += (pow(sunDot, 400.0) * 2.4 + pow(sunDot, 26.0) * 0.35) * (0.25 + 0.75 * win);
+        col = okhotskOpticalScatter(col, vWorld, cameraPosition, uSun);
+        gl_FragColor = vec4(col, 1.0);
+      }`
+  });
+  const surf = new THREE.Mesh(surfGeo, surfMat);
+  surf.position.y = SURF;
+  const gridSnap = 420 / 120;
+  surf.onBeforeRender = () => {
+    surf.position.x = Math.round(camera.position.x / gridSnap) * gridSnap;
+    surf.position.z = Math.round(camera.position.z / gridSnap) * gridSnap;
+  };
+  scene.add(surf);
+}
+
+// ---------------------------------------------------------------- 3D drift ice ceiling & lead-aligned god-ray cones
+const leadCenters = [
+  [-0.8, -1.8], [2.2, -3.5], [-3.2, -0.5], [0.5, 1.6],
+  [-8.0, 5.5], [10.0, -5.0],
+];
+
+function createDriftIce() {
+  const floeGeo = new THREE.IcosahedronGeometry(1, 4);
+  const fp = floeGeo.attributes.position;
+  const thickArr = new Float32Array(fp.count);
+  const v = new THREE.Vector3();
+  for (let i = 0; i < fp.count; i++) {
+    v.fromBufferAttribute(fp, i).normalize();
+    const ang = Math.atan2(v.z, v.x);
+    const poly = 1.0 + 0.16 * Math.sin(ang * 5.0 + 0.7) + 0.10 * Math.cos(ang * 8.0) + 0.06 * Math.sin(ang * 3.0);
+    const x = v.x * poly;
+    const z = v.z * poly;
+    let y;
+    let keel = 0.0;
+    if (v.y > 0.02) {
+      y = Math.min(0.28, v.y * 0.30);
+    } else {
+      // 水面下の深い流氷キール＆滑らかな有機凹凸
+      const crag = 0.74 + 0.22 * Math.sin(v.x * 5.5 + v.z * 4.8) * Math.cos(v.z * 6.2 - v.x * 3.9)
+                 + 0.06 * Math.sin(v.x * 11.0) * Math.cos(v.z * 11.0);
+      const rEdge = THREE.MathUtils.clamp(1.0 - Math.hypot(v.x, v.z), 0, 1);
+      y = v.y * (0.45 + 0.65 * rEdge) * crag;
+      keel = THREE.MathUtils.clamp(-y, 0, 1.0);
+    }
+    fp.setXYZ(i, x, y, z);
+    thickArr[i] = keel;
+  }
+  floeGeo.setAttribute('aKeel', new THREE.BufferAttribute(thickArr, 1));
+  floeGeo.computeVertexNormals();
+
+  const iceMat = new THREE.ShaderMaterial({
+    fog: false,
+    uniforms: { uTime: T, uSun: { value: SUN_DIR }, uSurf: { value: SURF } },
+    vertexShader: `attribute float aKeel; attribute float aPhase;
+      uniform float uTime;
+      varying vec3 vN; varying vec3 vWorld; varying float vKeel; varying vec3 vLocal;
+      void main(){
+        vKeel = aKeel; vLocal = position;
+        vec4 anchor = instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+        float bob = sin(uTime * 0.68 + aPhase * 6.28 + anchor.x * 0.12) * 0.09;
+        float tilt = cos(uTime * 0.52 + aPhase * 6.28) * 0.015;
+        vec3 p = position;
+        p.y += bob + p.x * tilt;
+        vec4 wp = modelMatrix * instanceMatrix * vec4(p, 1.0);
+        vWorld = wp.xyz;
+        vN = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }`,
+    fragmentShader: `uniform float uTime, uSurf; uniform vec3 uSun;
+      varying vec3 vN; varying vec3 vWorld; varying float vKeel; varying vec3 vLocal;
+      ${CAUSTIC_GLSL}
+      ${ABSORB_GLSL}
+      float hash31(vec3 p){ p = fract(p * 0.1031); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
+      float noise3(vec3 x){
+        vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(mix(hash31(i), hash31(i+vec3(1,0,0)), f.x), mix(hash31(i+vec3(0,1,0)), hash31(i+vec3(1,1,0)), f.x), f.y),
+          mix(mix(hash31(i+vec3(0,0,1)), hash31(i+vec3(1,0,1)), f.x), mix(hash31(i+vec3(0,1,1)), hash31(i+vec3(1,1,1)), f.x), f.y),
+          f.z
+        );
+      }
+      void main(){
+        float nf = noise3(vWorld * 0.55) * 0.6 + noise3(vWorld * 1.85) * 0.4;
+        float nFine = noise3(vWorld * 5.2);
+        vec3 n = normalize(vN + vec3((nf - 0.5) * 0.32, (nFine - 0.5) * 0.18, (nf - 0.5) * 0.32));
+        vec3 V = normalize(cameraPosition - vWorld);
+
+        // 厚み依存の氷内サブサーフェス透過色 (薄い縁: 明るいエメラルドアクア / 厚い氷底: 深い氷青)
+        vec3 thinRimIce = vec3(0.42, 0.88, 0.94);
+        vec3 midIce = vec3(0.14, 0.56, 0.72);
+        vec3 deepKeelIce = vec3(0.04, 0.24, 0.42);
+        float edgeFac = smoothstep(0.95, 0.35, length(vLocal.xz)) * smoothstep(0.05, 0.75, vKeel);
+        vec3 iceCol = mix(thinRimIce, mix(midIce, deepKeelIce, smoothstep(0.25, 0.90, vKeel)), edgeFac);
+
+        // アイスアルジー (氷底のくぼみに付着した琥珀褐色バイオフィルム)
+        float algaePatch = smoothstep(0.46, 0.74, nf) * smoothstep(0.18, 0.72, vKeel) * smoothstep(-0.1, -0.75, n.y);
+        iceCol = mix(iceCol, vec3(0.46, 0.34, 0.14), algaePatch * 0.62);
+
+        float sunBack = pow(clamp(dot(-V, uSun), 0.0, 1.0), 2.2);
+        float trans = mix(0.92, 0.34, edgeFac) * (0.65 + 0.55 * nFine);
+        float fres = pow(1.0 - clamp(dot(n, V), 0.0, 1.0), 3.0);
+        vec3 c = causticRGB(vWorld.xz * 0.04, uTime * 0.38);
+
+        vec3 lit = iceCol * (0.48 + trans * 0.78 + sunBack * 0.42) + vec3(0.32, 0.84, 0.88) * c * 0.18;
+        lit += vec3(0.46, 0.92, 0.98) * fres * 0.28;
+        lit = okhotskOpticalScatter(lit, vWorld, cameraPosition, uSun);
+        gl_FragColor = vec4(lit, 1.0);
+      }`
+  });
+
+  const floes = [];
+  // 中央の広い割れ目(リード r~6.8m)を囲む近景流氷 + 周縁流氷 (合計42枚)
+  for (let i = 0; i < 42; i++) {
+    let x, z, rad;
+    if (i < 16) {
+      const a = (i / 16) * 6.283 + R(-0.18, 0.18);
+      const dist = R(10.5, 21.0);
+      x = -0.5 + Math.cos(a) * dist;
+      z = -1.5 + Math.sin(a) * dist;
+      rad = R(3.8, 6.8);
+    } else {
+      const a = R(0, 6.283);
+      const dist = R(23.0, 72.0);
+      x = Math.cos(a) * dist;
+      z = Math.sin(a) * dist;
+      rad = R(6.0, 14.0);
+    }
+    // 主要なリード中心の上は空ける
+    if (leadCenters.some(([lx, lz]) => Math.hypot(x - lx, z - lz) < rad * 0.72)) continue;
+    floes.push({ x, z, rad, sy: R(1.8, 4.4), ry: R(0, 6.28), ph: rand() });
+  }
+
+  const mesh = new THREE.InstancedMesh(floeGeo, iceMat, floes.length);
+  const ph = new Float32Array(floes.length);
+  const dm = new THREE.Object3D();
+  floes.forEach((f, i) => {
+    dm.position.set(f.x, SURF - 0.15, f.z);
+    dm.rotation.set(R(-0.04, 0.04), f.ry, R(-0.04, 0.04));
+    dm.scale.set(f.rad, f.sy, f.rad * R(0.75, 1.25));
+    dm.updateMatrix();
+    mesh.setMatrixAt(i, dm.matrix);
+    ph[i] = f.ph;
+  });
+  floeGeo.setAttribute('aPhase', new THREE.InstancedBufferAttribute(ph, 1));
+  mesh.instanceMatrix.needsUpdate = true;
+  mesh.castShadow = true;
+  mesh.frustumCulled = false;
+  scene.add(mesh);
+}
+createDriftIce();
+
+{
+  const rayH = 36;
+  const rayGeo = new THREE.CylinderGeometry(0.42, 3.0, rayH, 16, 1, true);
+  rayGeo.translate(0, -rayH * 0.5, 0);
+  const rayQuat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), SUN_DIR);
+  for (let i = 0; i < 26; i++) {
+    const mat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, fog: false,
+      uniforms: { uTime: T, uSeed: { value: R(0, 100) }, uOp: { value: R(0.065, 0.14) } },
+      vertexShader: `varying vec2 vUv; varying vec3 vN; varying vec3 vWorld; varying float vDist;
+        void main(){
+          vUv = uv;
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorld = wp.xyz;
+          vN = normalize(mat3(modelMatrix) * normal);
+          vec4 mv = viewMatrix * wp;
+          vDist = -mv.z;
+          gl_Position = projectionMatrix * mv;
+        }`,
+      fragmentShader: `uniform float uTime, uSeed, uOp;
+        varying vec2 vUv; varying vec3 vN; varying vec3 vWorld; varying float vDist;
+        void main(){
+          vec3 n = normalize(vN);
+          vec3 V = normalize(cameraPosition - vWorld);
+          float edgeSoft = pow(abs(dot(n, V)), 1.65);
+          float ang = vUv.x * 6.28318;
+          float streak = 0.58 + 0.42 * sin(ang * 4.0 + uTime * 0.65 + uSeed) * sin(ang * 7.0 - uTime * 0.5 + uSeed * 1.7);
+          float vert = pow(smoothstep(0.0, 0.85, vUv.y), 1.45) * smoothstep(1.0, 0.90, vUv.y);
+          float fl = 0.64 + 0.36 * sin(uTime * 0.42 + uSeed) * cos(uTime * 0.22 + uSeed * 2.1);
+          float nearFade = smoothstep(1.8, 7.0, vDist) * exp(-vDist * 0.022);
+          float a = edgeSoft * streak * vert * fl * nearFade * uOp;
+          gl_FragColor = vec4(vec3(0.36, 0.88, 0.90) * a, 1.0);
+        }`
+    });
+    const m = new THREE.Mesh(rayGeo, mat);
+    const lc = leadCenters[i % leadCenters.length];
+    const ox = R(-3.2, 3.2), oz = R(-3.2, 3.2);
+    m.position.set(lc[0] + ox, SURF + 0.35, lc[1] + oz);
+    m.quaternion.copy(rayQuat);
+    const radialScale = R(0.60, 1.28);
+    m.scale.set(radialScale, 1.0, radialScale);
+    scene.add(m);
+  }
+}
+
+// ---------------------------------------------------------------- texture loader & Okhotsk rocky PBR shader
+const texLoader = new THREE.TextureLoader();
+function loadTex(url, { srgb = true, repeat = 1, flipY = true } = {}) {
+  return new Promise((resolve, reject) => {
+    texLoader.load(
+      url,
+      t => {
+        t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+        t.flipY = flipY;
+        if (repeat !== 1) {
+          t.wrapS = t.wrapT = THREE.RepeatWrapping;
+          t.repeat.set(repeat, repeat);
+        } else {
+          t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+        }
+        t.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+        resolve(t);
+      },
+      undefined,
+      reject
+    );
+  });
+}
+
+function patchColdUnderwaterMat(mat, { key, isRock = false, ripple = false, bioType = '', swayAmp = 0 }) {
+  mat.fog = false;
+  mat.customProgramCacheKey = () => key;
+
+  mat.onBeforeCompile = shader => {
+    shader.uniforms.uTime = T;
+    shader.uniforms.uSurf = { value: SURF };
+    shader.uniforms.uSun = { value: SUN_DIR };
+
+    const swayBlock = swayAmp > 0
+      ? `float swayH = max(0.0, transformed.y);
+         float waveTravel = sin(uTime * 0.95 + uwInstSeed * 6.28 + transformed.y * 1.4 + transformed.x * 2.5);
+         transformed.x += (sin(uTime * 0.85 + uwInstSeed * 6.28 + swayH * 1.2) + waveTravel * 0.55) * ${swayAmp.toFixed(3)} * smoothstep(0.0, 1.6, swayH);
+         transformed.z += (cos(uTime * 0.72 + uwInstSeed * 4.7 + swayH * 1.0) * 0.75) * ${swayAmp.toFixed(3)} * smoothstep(0.0, 1.6, swayH);`
+      : '';
+
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+        uniform float uTime;
+        varying vec3 vWorldPos;
+        varying vec3 vWorldN;
+        varying vec3 vObjPos;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vObjPos = position;
+        float uwInstSeed = 0.0;
+        #ifdef USE_INSTANCING
+          uwInstSeed = fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898, 78.233))) * 43758.5453);
+        #endif
+        ${swayBlock}`)
+      .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+        vec4 uwWp = vec4(transformed, 1.0);
+        #ifdef USE_INSTANCING
+          uwWp = instanceMatrix * uwWp;
+        #endif
+        uwWp = modelMatrix * uwWp;
+        vWorldPos = uwWp.xyz;
+        vec3 uwN = objectNormal;
+        #ifdef USE_INSTANCING
+          uwN = mat3(instanceMatrix) * uwN;
+        #endif
+        vWorldN = normalize(mat3(modelMatrix) * uwN);`);
+
+    const noiseGLSL = /* glsl */`
+      float uwHash31(vec3 p){
+        p = fract(p * 0.1031);
+        p += dot(p, p.yzx + 33.33);
+        return fract((p.x + p.y) * p.z);
+      }
+      float uwNoise3(vec3 x){
+        vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(mix(uwHash31(i), uwHash31(i+vec3(1,0,0)), f.x), mix(uwHash31(i+vec3(0,1,0)), uwHash31(i+vec3(1,1,0)), f.x), f.y),
+          mix(mix(uwHash31(i+vec3(0,0,1)), uwHash31(i+vec3(1,0,1)), f.x), mix(uwHash31(i+vec3(0,1,1)), uwHash31(i+vec3(1,1,1)), f.x), f.y),
+          f.z
+        );
+      }
+      float uwFbm3(vec3 p){
+        float v = 0.0, a = 0.5;
+        for (int k = 0; k < 3; k++) { v += a * uwNoise3(p); p *= 2.07; a *= 0.5; }
+        return v;
+      }
+      vec3 uwTriBlend(vec3 n){
+        vec3 b = pow(abs(n), vec3(5.0));
+        return b / max(b.x + b.y + b.z, 0.0001);
+      }
+      vec3 uwTriSample(sampler2D tex, vec3 p, vec3 bw){
+        return texture2D(tex, p.zy).rgb * bw.x + texture2D(tex, p.xz).rgb * bw.y + texture2D(tex, p.xy).rgb * bw.z;
+      }`;
+
+    const surfaceMod = isRock
+      ? /* glsl */`
+        // 知床の暗い火山性安山岩・玄武岩 ＋ 紫紅色の寒冷無節石灰藻付着
+        vec3 wnNorm = normalize(vWorldN);
+        float upFace = smoothstep(0.25, 0.85, wnNorm.y);
+        float nMac = uwFbm3(vWorldPos * 0.52);
+        float nMic = uwFbm3(vWorldPos * 3.8);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.18, 0.21, 0.23), 0.65);
+        diffuseColor.rgb *= mix(0.68, 1.15, smoothstep(0.20, 0.72, nMic));
+        vec3 crust = mix(vec3(0.42, 0.16, 0.28), vec3(0.20, 0.28, 0.16), nMac);
+        diffuseColor.rgb = mix(diffuseColor.rgb, crust, (0.20 + 0.28 * upFace) * smoothstep(0.46, 0.78, nMic));`
+      : (ripple
+        ? /* glsl */`
+          // 根室海峡・オホーツクの暗灰褐色の火山礫＆冷水貝片混じり海底砂
+          float rip = sin(dot(vWorldPos.xz, vec2(0.84, 0.54)) * 3.4 + sin(vWorldPos.x * 0.24 + vWorldPos.z * 0.20) * 2.2);
+          float grain = uwFbm3(vWorldPos * 20.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.28, 0.33, 0.34), 0.74);
+          diffuseColor.rgb *= (1.0 + 0.09 * rip) * mix(0.86, 1.12, grain);`
+        : (bioType === 'kelp'
+          ? /* glsl */`
+            float kn = uwFbm3(vObjPos * 8.0);
+            diffuseColor.rgb *= mix(0.82, 1.18, kn);`
+          : (bioType ? `diffuseColor.rgb *= mix(0.86, 1.14, uwFbm3(vObjPos * 18.0));` : '')));
+
+    let extraNormalChunk = '';
+    if (isRock) {
+      extraNormalChunk = `
+        #ifdef USE_NORMALMAP
+          vec3 baseWN = normalize(vWorldN);
+          vec3 triBWn = uwTriBlend(baseWN);
+          vec3 pN1 = vWorldPos * 0.26, pN2 = vWorldPos * 0.88;
+          vec3 tX = mix(texture2D(normalMap, pN1.zy).xyz, texture2D(normalMap, pN2.zy).xyz, 0.45) * 2.0 - 1.0;
+          vec3 tY = mix(texture2D(normalMap, pN1.xz).xyz, texture2D(normalMap, pN2.xz).xyz, 0.45) * 2.0 - 1.0;
+          vec3 tZ = mix(texture2D(normalMap, pN1.xy).xyz, texture2D(normalMap, pN2.xy).xyz, 0.45) * 2.0 - 1.0;
+          vec3 nX = vec3(baseWN.x, tX.y * 0.76 + baseWN.y, tX.x * 0.76 + baseWN.z);
+          vec3 nY = vec3(tY.x * 0.76 + baseWN.x, baseWN.y, tY.y * 0.76 + baseWN.z);
+          vec3 nZ = vec3(tZ.x * 0.76 + baseWN.x, tZ.y * 0.76 + baseWN.y, baseWN.z);
+          vec3 pertWN = normalize(nX * triBWn.x + nY * triBWn.y + nZ * triBWn.z);
+          normal = normalize((viewMatrix * vec4(pertWN, 0.0)).xyz);
+        #endif`;
+    } else if (ripple) {
+      extraNormalChunk = `
+        float sdPhase1 = dot(vWorldPos.xz, vec2(0.84, 0.54)) * 3.4 + sin(vWorldPos.x * 0.24 + vWorldPos.z * 0.20) * 2.2;
+        vec2 sdGrad = vec2(0.84, 0.54) * cos(sdPhase1) * 0.20;
+        vec3 sdPertW = normalize(vWorldN + vec3(-sdGrad.x, 0.0, -sdGrad.y));
+        normal = normalize((viewMatrix * vec4(sdPertW, 0.0)).xyz);`;
+    }
+
+    const sssBlock = (bioType === 'kelp' || bioType === 'anemone')
+      ? `
+        vec3 uwV = normalize(cameraPosition - vWorldPos);
+        float sssBack = pow(clamp(dot(-uwV, uSun), 0.0, 1.0), 2.3);
+        float sssRim = pow(1.0 - clamp(abs(dot(uwN, uwV)), 0.0, 1.0), 2.1);
+        vec3 sssTint = ${(bioType === 'kelp') ? 'vec3(0.95, 0.62, 0.18)' : 'vec3(0.96, 0.90, 0.84)'};
+        outgoingLight += diffuseColor.rgb * sssTint * (sssBack * 0.52 + sssRim * 0.24) * depthFac;`
+      : '';
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform float uTime, uSurf;
+        uniform vec3 uSun;
+        varying vec3 vWorldPos;
+        varying vec3 vWorldN;
+        varying vec3 vObjPos;
+        ${noiseGLSL}
+        ${CAUSTIC_GLSL}
+        ${ABSORB_GLSL}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        ${surfaceMod}`);
+
+    if (isRock) {
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <map_fragment>', `#include <map_fragment>
+          #ifdef USE_MAP
+            vec3 triBW = uwTriBlend(normalize(vWorldN));
+            vec3 rockC1 = uwTriSample(map, vWorldPos * 0.26, triBW);
+            vec3 rockC2 = uwTriSample(map, vWorldPos * 0.88, triBW);
+            diffuseColor.rgb = mix(rockC1, rockC2, 0.42);
+          #endif`)
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+          #ifdef USE_ROUGHNESSMAP
+            vec3 triBWr = uwTriBlend(normalize(vWorldN));
+            vec3 arm1 = uwTriSample(roughnessMap, vWorldPos * 0.26, triBWr);
+            vec3 arm2 = uwTriSample(roughnessMap, vWorldPos * 0.88, triBWr);
+            vec3 armMix = mix(arm1, arm2, 0.42);
+            roughnessFactor = roughness * armMix.g;
+            diffuseColor.rgb *= mix(0.50, 1.05, armMix.r);
+          #endif`);
+    }
+
+    if (extraNormalChunk) {
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+          ${extraNormalChunk}`);
+    }
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <opaque_fragment>', `
+        vec3 uwN = normalize(vWorldN);
+        float sunFace = clamp(dot(uwN, uSun), 0.0, 1.0);
+        float depthFac = exp(-max(uSurf - vWorldPos.y, 0.0) * 0.024);
+        vec2 cuv = vWorldPos.xz * 0.052 + uSun.xz * (uSurf - vWorldPos.y) * 0.03;
+        vec3 caRgb = causticRGB(cuv, uTime * 0.44);
+        // 氷の割れ目スポットからの穏やかな冷翠コースティクス
+        float leadSpot = smoothstep(22.0, 3.0, length(vWorldPos.xz - vec2(-0.5, -1.5))) * 0.6 + 0.4;
+        outgoingLight += diffuseColor.rgb * vec3(0.42, 0.86, 0.88) * caRgb * sunFace * depthFac * leadSpot * 0.72;
+        outgoingLight += diffuseColor.rgb * vec3(0.14, 0.36, 0.42) * max(-uwN.y, 0.0) * depthFac * 0.30;
+        ${sssBlock}
+        outgoingLight = okhotskOpticalScatter(outgoingLight, vWorldPos, cameraPosition, uSun);
+        #include <opaque_fragment>`);
+  };
+}
+
+// ---------------------------------------------------------------- build 3D biology & geometry helpers
+function toColoredPart(rawGeo, colorFn) {
+  const g = rawGeo.index ? rawGeo.toNonIndexed() : rawGeo;
+  if (g.hasAttribute('uv')) g.deleteAttribute('uv');
+  if (!g.hasAttribute('normal')) g.computeVertexNormals();
+  const pos = g.attributes.position, nrm = g.attributes.normal;
+  const col = new Float32Array(pos.count * 3);
+  const c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    colorFn(pos.getX(i), pos.getY(i), pos.getZ(i), nrm.getX(i), nrm.getY(i), nrm.getZ(i), c);
+    col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return g;
+}
+
+function prepColorPart(rawGeo, hex) {
+  return toColoredPart(rawGeo, (_x, _y, _z, _nx, _ny, _nz, c) => c.setHex(hex));
+}
+
+function sampleRockSurface(cx, cz, radius, minHeightAboveFloor, minNormalY, rayHeight, surfaceAt, fallbackRocks, outPos, outNrm) {
+  for (let t = 0; t < 160; t++) {
+    const a = R(0, 6.28), r = Math.sqrt(rand()) * radius;
+    const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
+    if (rayHeight(x, z) - floorH(x, z) > minHeightAboveFloor) {
+      surfaceAt(x, z, outPos, outNrm);
+      if (outNrm.y >= minNormalY) return true;
+    }
+  }
+  if (fallbackRocks && fallbackRocks.length) {
+    const rk = fallbackRocks[Math.floor(rand() * fallbackRocks.length)];
+    const x = rk.x + R(-0.36, 0.36) * rk.sx, z = rk.z + R(-0.36, 0.36) * rk.sz;
+    surfaceAt(x, z, outPos, outNrm);
+    return true;
+  }
+  surfaceAt(cx, cz, outPos, outNrm);
+  return false;
+}
+
+// ---------------------------------------------------------------- custom Shiretoko flora & fauna builders
+// 1. 羅臼昆布林 (巨大オニコンブ 95株 — 幅広肉厚フリル葉 + 琥珀SSS + うねり)
+function createRausuKelp(rayHeight, surfaceAt, kelpRocks) {
+  const parts = [];
+  const holdfast = new THREE.ConeGeometry(0.16, 0.14, 10, 1);
+  holdfast.translate(0, 0.07, 0);
+  parts.push(prepColorPart(holdfast, 0x3b311e));
+
+  const cStem = new THREE.Color(0x4a3b20), cMid = new THREE.Color(0x6b5224), cTip = new THREE.Color(0xa67c2c);
+  for (let b = 0; b < 3; b++) {
+    const bladeH = b === 0 ? 4.4 : R(2.6, 3.8);
+    const bladeW = b === 0 ? 0.56 : R(0.38, 0.50);
+    const segW = 12, segH = 34;
+    const plane = new THREE.PlaneGeometry(bladeW, bladeH, segW, segH);
+    plane.translate(0, bladeH * 0.5 + 0.25, 0);
+    const yawOff = (b / 3) * 6.28 + R(-0.4, 0.4);
+    const bendX = R(-0.25, 0.25);
+    const pos = plane.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const px = pos.getX(i), py = pos.getY(i);
+      const v = THREE.MathUtils.clamp((py - 0.25) / bladeH, 0, 1);
+      const nx = px / (bladeW * 0.5);
+      // 根元は細く中盤で広く、縁に豊かな波状フリル＆中央中肋の凹凸
+      const widthEnv = Math.sin(Math.pow(v, 0.65) * Math.PI * 0.94) * (1.0 - 0.15 * Math.pow(v, 2.0)) + 0.08 * (1.0 - v);
+      const edgeRuffle = Math.pow(Math.abs(nx), 1.5) * Math.sin(v * 24.0 + b * 2.1 + Math.sign(nx)) * 0.14 * Math.sin(v * Math.PI);
+      const arch = Math.pow(v, 1.7) * (0.45 + b * 0.25);
+      pos.setXYZ(i, px * widthEnv + Math.sin(v * 4.5 + b) * 0.12 + bendX * v, py, edgeRuffle + arch);
+    }
+    plane.rotateY(yawOff);
+    plane.computeVertexNormals();
+    parts.push(toColoredPart(plane, (_x, y, _z, _nx, _ny, _nz, out) => {
+      const v = THREE.MathUtils.clamp((y - 0.25) / bladeH, 0, 1);
+      if (v < 0.45) out.copy(cStem).lerp(cMid, v / 0.45);
+      else out.copy(cMid).lerp(cTip, (v - 0.45) / 0.55);
+    }));
+  }
+
+  const geo = mergeGeometries(parts);
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.46, metalness: 0.02, envMapIntensity: 0.58, side: THREE.DoubleSide,
+  });
+  patchColdUnderwaterMat(mat, { key: 'okh_rausu_kelp', bioType: 'kelp', swayAmp: 0.26 });
+
+  const N = 95;
+  const mesh = new THREE.InstancedMesh(geo, mat, N);
+  mesh.castShadow = true; mesh.receiveShadow = false;
+  const palette = [0x9e8c68, 0xb8a074, 0x8a7d5c, 0xa8966e];
+  const d = new THREE.Object3D(), pos = new THREE.Vector3(), nrm = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0), iq = new THREE.Quaternion(), worldUpQ = new THREE.Quaternion();
+  const accum = new THREE.Vector3();
+  for (let i = 0; i < N; i++) {
+    const core = i < 78;
+    for (let tries = 0; tries < 10; tries++) {
+      sampleRockSurface(core ? -12 : -5, core ? 7 : -14, core ? 10.8 : 7.5, 0.12, 0.55, rayHeight, surfaceAt, kelpRocks, pos, nrm);
+      if (Math.hypot(pos.x + 5.8, pos.z - 1.8) >= 4.8) break;
+    }
+    d.position.copy(pos).addScaledVector(nrm, -0.02);
+    iq.setFromUnitVectors(up, nrm).slerp(worldUpQ, 0.85);
+    d.quaternion.copy(iq);
+    d.rotateY(R(0, 6.28));
+    d.scale.set(R(0.85, 1.35), R(0.75, 1.30), R(0.85, 1.35));
+    d.updateMatrix();
+    mesh.setMatrixAt(i, d.matrix);
+    mesh.setColorAt(i, new THREE.Color(palette[i % palette.length]));
+    if (i < 12) accum.add(d.position);
+  }
+  mesh.instanceColor.needsUpdate = true;
+  scene.add(mesh);
+  return { center: accum.divideScalar(12) };
+}
+
+// 2. ヒダベリイソギンチャク (羅臼の白いお花畑 68株)
+function createPlumoseAnemones(rayHeight, surfaceAt, kelpRocks) {
+  const parts = [];
+  const stalk = new THREE.CylinderGeometry(0.065, 0.088, 0.30, 12, 3);
+  stalk.translate(0, 0.15, 0);
+  parts.push(prepColorPart(stalk, 0xcabaa8));
+
+  const cBase = new THREE.Color(0xdccfc4), cFrill = new THREE.Color(0xf6f8fc);
+  for (let w = 0; w < 4; w++) {
+    const r = 0.055 + w * 0.036;
+    const h = 0.27 + (3 - w) * 0.022;
+    const ring = new THREE.CylinderGeometry(r * 1.45, r * 0.45, 0.09, 28, 3, true);
+    const rp = ring.attributes.position;
+    for (let i = 0; i < rp.count; i++) {
+      const x = rp.getX(i), y = rp.getY(i), z = rp.getZ(i);
+      const ang = Math.atan2(z, x);
+      const v = THREE.MathUtils.clamp((y + 0.045) / 0.09, 0, 1);
+      const frill = 1.0 + 0.28 * Math.sin(ang * (11.0 + w * 3.0) + w) * v;
+      const droop = Math.cos(ang * 7.0 + w) * 0.018 * v;
+      rp.setXYZ(i, x * frill, y + droop + h, z * frill);
+    }
+    ring.computeVertexNormals();
+    parts.push(toColoredPart(ring, (_x, y, _z, _nx, _ny, _nz, out) => {
+      const f = THREE.MathUtils.clamp((y - 0.25) / 0.12, 0, 1);
+      out.copy(cBase).lerp(cFrill, f);
+    }));
+  }
+
+  const geo = mergeGeometries(parts);
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.56, metalness: 0.02, envMapIntensity: 0.52, side: THREE.DoubleSide,
+  });
+  patchColdUnderwaterMat(mat, { key: 'okh_plumose_anemone', bioType: 'anemone', swayAmp: 0.08 });
+
+  const N = 68;
+  const mesh = new THREE.InstancedMesh(geo, mat, N);
+  const palette = [0xf8f8f6, 0xffe8d2, 0xf2e4d8, 0xf6d8c4, 0xffffff];
+  const centers = [];
+  const d = new THREE.Object3D(), pos = new THREE.Vector3(), nrm = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0), iq = new THREE.Quaternion(), worldUpQ = new THREE.Quaternion();
+  for (let i = 0; i < N; i++) {
+    if (i < 4) sampleRockSurface(-10.2, 5.8, 2.2, 0.12, 0.45, rayHeight, surfaceAt, kelpRocks, pos, nrm);
+    else if (i < 48) sampleRockSurface(-12, 7, 10.5, 0.12, 0.42, rayHeight, surfaceAt, kelpRocks, pos, nrm);
+    else sampleRockSurface(11.0, -3.5, 6.5, 0.14, 0.35, rayHeight, surfaceAt, kelpRocks, pos, nrm);
+    const s = R(0.85, 1.55);
+    d.position.copy(pos).addScaledVector(nrm, -0.015);
+    iq.setFromUnitVectors(up, nrm).slerp(worldUpQ, 0.60);
+    d.quaternion.copy(iq);
+    d.rotateY(R(0, 6.28));
+    d.scale.setScalar(s);
+    d.updateMatrix();
+    mesh.setMatrixAt(i, d.matrix);
+    mesh.setColorAt(i, new THREE.Color(palette[i % palette.length]));
+    if (i < 16) centers.push(d.position.clone().add(new THREE.Vector3(0, 0.36 * s, 0)));
+  }
+  mesh.instanceColor.needsUpdate = true;
+  scene.add(mesh);
+  return { centers };
+}
+
+// 3. エゾバフンウニ・キタムラサキウニ (55個体)
+function createSeaUrchins(rayHeight, surfaceAt, kelpRocks) {
+  const geo = new THREE.IcosahedronGeometry(0.11, 2);
+  const p = geo.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    const spike = ((i * 7 + Math.round(x * 100)) % 3 === 0) ? 1.55 : 0.92;
+    p.setXYZ(i, x * spike, Math.max(-0.02, y * 0.72 * spike), z * spike);
+  }
+  geo.computeVertexNormals();
+  const mat = new THREE.MeshStandardMaterial({ roughness: 0.72, metalness: 0.04, envMapIntensity: 0.42 });
+  patchColdUnderwaterMat(mat, { key: 'okh_urchin', bioType: 'urchin' });
+  const N = 55;
+  const mesh = new THREE.InstancedMesh(geo, mat, N);
+  const palette = [0x3d4822, 0x2a1b34, 0x4b5426, 0x1e1828];
+  const d = new THREE.Object3D(), pos = new THREE.Vector3(), nrm = new THREE.Vector3();
+  const up = new THREE.Vector3(0, 1, 0), iq = new THREE.Quaternion();
+  for (let i = 0; i < N; i++) {
+    sampleRockSurface(i < 42 ? -12 : -5, i < 42 ? 7 : -14, 11.0, 0.08, 0.55, rayHeight, surfaceAt, kelpRocks, pos, nrm);
+    d.position.copy(pos).addScaledVector(nrm, 0.02);
+    iq.setFromUnitVectors(up, nrm);
+    d.quaternion.copy(iq);
+    d.rotateY(R(0, 6.28));
+    d.scale.setScalar(R(0.85, 1.45));
+    d.updateMatrix();
+    mesh.setMatrixAt(i, d.matrix);
+    mesh.setColorAt(i, new THREE.Color(palette[i % palette.length]));
+  }
+  mesh.instanceColor.needsUpdate = true;
+  scene.add(mesh);
+}
+
+// ---------------------------------------------------------------- bubbles & ice-algae marine snow
+const pointUniforms = { uScale: { value: 1 } };
+function updatePointScale() {
+  pointUniforms.uScale.value = renderer.domElement.height / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+}
+{
+  const vents = [
+    [-11.5, floorH(-11.5, 6.5), 6.5],
+    [-1.0, floorH(-1.0, -1.5), -1.5],
+    [12.0, floorH(12.0, -3.0), -3.0],
+    [-5.0, floorH(-5.0, -13.0), -13.0],
+  ];
+  const N = 360;
+  const bubbleGeo = new THREE.IcosahedronGeometry(1, 2);
+  const origins = new Float32Array(N * 3), data = new Float32Array(N * 4);
+  const dm = new THREE.Matrix4();
+  const inst = new THREE.InstancedMesh(bubbleGeo, new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.NormalBlending, fog: false,
+    uniforms: { uTime: T, uSun: { value: SUN_DIR }, uSurf: { value: SURF } },
+    vertexShader: `attribute vec3 aOrigin; attribute vec4 aData;
+      uniform float uTime, uSurf;
+      varying vec3 vN; varying vec3 vWorld; varying float vFade;
+      void main(){
+        float seed = aData.x, rad = aData.y, spread = aData.z, isWave = aData.w;
+        float oblate = mix(0.96, 0.64, smoothstep(0.012, 0.052, rad));
+        float wobAmt = 0.14 * smoothstep(0.014, 0.050, rad);
+        vec3 p = position;
+        p.y *= oblate;
+        p.x *= 1.0 + sin(uTime * 10.2 + seed * 83.0 + position.y * 3.4) * wobAmt;
+        p.z *= 1.0 + cos(uTime * 9.0 + seed * 67.0 - position.y * 3.1) * wobAmt;
+        p *= rad;
+        vec3 center;
+        if (isWave < 0.5) {
+          float speed = mix(0.45, 1.25, clamp(rad / 0.055, 0.0, 1.0));
+          float rise = max(1.5, (uSurf - 0.2) - aOrigin.y);
+          float life = fract(uTime * speed / rise + seed * 7.13);
+          float swirl = life * 9.5 + seed * 36.0;
+          float cone = 0.04 + pow(life, 0.9) * spread;
+          center = vec3(aOrigin.x + cos(swirl) * cone, aOrigin.y + life * rise, aOrigin.z + sin(swirl) * cone);
+          vFade = smoothstep(0.0, 0.04, life) * smoothstep(1.0, 0.92, life);
+        } else {
+          float tPhase = uTime * 0.22 + seed * 31.4;
+          vec3 drift = vec3(sin(tPhase) * 0.9 + uTime * 0.14, sin(tPhase * 1.4 + seed * 9.0) * 0.6, cos(tPhase * 0.85) * 0.9);
+          vec3 rel = mod(aOrigin + drift - cameraPosition + vec3(18.0, 10.0, 18.0), vec3(36.0, 20.0, 36.0)) - vec3(18.0, 10.0, 18.0);
+          center = cameraPosition + rel;
+          center.y = min(center.y, uSurf - 0.25);
+          vFade = smoothstep(17.5, 6.0, length(rel)) * smoothstep(uSurf - 16.0, uSurf - 2.0, center.y);
+        }
+        vec4 wp = vec4(center + p, 1.0);
+        vWorld = wp.xyz;
+        vN = normalize(vec3(normal.x, normal.y / oblate, normal.z));
+        vec4 mv = viewMatrix * wp;
+        vFade *= smoothstep(0.35, 1.1, -mv.z);
+        gl_Position = projectionMatrix * mv;
+      }`,
+    fragmentShader: `uniform vec3 uSun; uniform float uSurf;
+      varying vec3 vN; varying vec3 vWorld; varying float vFade;
+      ${ABSORB_GLSL}
+      void main(){
+        vec3 n = normalize(vN);
+        vec3 V = normalize(cameraPosition - vWorld);
+        float ndv = clamp(dot(n, V), 0.0, 1.0);
+        float tir = smoothstep(0.68, 0.30, ndv);
+        float rimEdge = pow(1.0 - ndv, 3.6);
+        vec3 R = reflect(-V, n);
+        vec3 tirCol = mix(vec3(0.08, 0.36, 0.44), vec3(0.76, 0.96, 1.0), smoothstep(-0.18, 0.78, R.y));
+        vec3 refrCore = mix(vec3(0.02, 0.12, 0.18), vec3(0.14, 0.46, 0.52), smoothstep(0.05, 0.92, n.y));
+        float depthFac = exp(-max(uSurf - vWorld.y, 0.0) * 0.02);
+        vec3 H = normalize(uSun + V);
+        float glint = pow(max(dot(n, H), 0.0), 170.0) * 2.4 * depthFac;
+        vec3 col = mix(refrCore, tirCol, tir) + vec3(0.90, 0.99, 1.0) * glint;
+        float alpha = clamp((0.18 + tir * 0.70 + rimEdge * 0.25 + clamp(glint, 0.0, 0.6)) * vFade, 0.0, 0.95);
+        if (alpha < 0.015) discard;
+        col = okhotskOpticalScatter(col, vWorld, cameraPosition, uSun);
+        gl_FragColor = vec4(col, alpha);
+      }`
+  }), N);
+  inst.frustumCulled = false;
+  for (let i = 0; i < N; i++) {
+    dm.makeTranslation(0, 0, 0);
+    inst.setMatrixAt(i, dm);
+    const s = rand(), isWave = i >= 220 ? 1.0 : 0.0;
+    const rad = isWave ? R(0.008, 0.020) : (s < 0.20 ? R(0.028, 0.056) : R(0.010, 0.026));
+    if (isWave) {
+      origins.set([R(-18, 18), R(10, SURF - 1.2), R(-18, 18)], i * 3);
+      data.set([rand(), rad, 0.42, 1.0], i * 4);
+    } else {
+      const vt = vents[i % vents.length];
+      origins.set([vt[0] + R(-0.35, 0.35), vt[1] + 0.08, vt[2] + R(-0.35, 0.35)], i * 3);
+      data.set([rand(), rad, R(0.16, 0.44), 0.0], i * 4);
+    }
+  }
+  bubbleGeo.setAttribute('aOrigin', new THREE.InstancedBufferAttribute(origins, 3));
+  bubbleGeo.setAttribute('aData', new THREE.InstancedBufferAttribute(data, 4));
+  scene.add(inst);
+}
+{
+  // 氷晶＆アイスアルジー片の豊富なボケ浮遊プランクトン粒子
+  const N = 1800;
+  const pos = new Float32Array(N * 3), seed = new Float32Array(N);
+  for (let i = 0; i < N; i++) { pos.set([R(-18, 18), R(-18, 18), R(-18, 18)], i * 3); seed[i] = rand(); }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
+  const mat = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    uniforms: { uTime: T, uScale: pointUniforms.uScale, uSun: { value: SUN_DIR } },
+    vertexShader: `attribute float aSeed; uniform float uTime, uScale; uniform vec3 uSun;
+      varying float vA; varying float vBokeh; varying float vKind; varying float vSunSpark;
+      void main(){
+        vec3 box = vec3(36.0);
+        vec3 p = position + vec3(sin(uTime * 0.1 + aSeed * 6.0) * 0.45 + uTime * 0.07,
+                                 -uTime * (0.04 + aSeed * 0.05),
+                                 cos(uTime * 0.13 + aSeed * 5.0) * 0.45);
+        p = mod(p - cameraPosition + box * 0.5, box) - box * 0.5 + cameraPosition;
+        vec4 mv = viewMatrix * vec4(p, 1.0);
+        gl_Position = projectionMatrix * mv;
+        float d = max(0.01, -mv.z);
+        gl_PointSize = clamp(uScale * (0.008 + aSeed * 0.014) / d, 1.2, 8.0);
+        vBokeh = smoothstep(4.5, 1.4, d);
+        vKind = fract(aSeed * 17.3);
+        float forwardGlow = pow(max(dot(normalize(p - cameraPosition), uSun), 0.0), 4.0);
+        vSunSpark = 0.65 + 0.35 * sin(uTime * 1.9 + aSeed * 31.0) + forwardGlow * 1.3;
+        vA = smoothstep(18.0, 4.5, length(p - cameraPosition)) * smoothstep(0.65, 1.6, d) * (0.10 + aSeed * 0.16);
+      }`,
+    fragmentShader: `varying float vA; varying float vBokeh; varying float vKind; varying float vSunSpark;
+      void main(){
+        float d = length(gl_PointCoord - 0.5); if (d > 0.5) discard;
+        float soft = smoothstep(0.5, 0.08, d);
+        float ring = smoothstep(0.5, 0.36, d) * smoothstep(0.18, 0.36, d) * 0.55;
+        float shape = mix(soft, soft * 0.65 + ring, vBokeh);
+        // 氷晶 (アイスシアン白) と アイスアルジー片 (暖琥珀) の混合
+        vec3 pCol = mix(vec3(0.70, 0.95, 0.98), vec3(0.86, 0.80, 0.54), step(0.68, vKind));
+        gl_FragColor = vec4(pCol * vSunSpark, shape * vA);
+      }`
+  });
+  const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; scene.add(pts);
+}
+
+// ---------------------------------------------------------------- build Shiretoko ecosystem
+const dummy = new THREE.Object3D();
+
+const guideTargets = [];
+const updaters = [];
+let cameraZones = null;
+
+async function initWorld() {
+  try {
+    const [profiles, skeletons, sandDiff, sandNor, sandArm, rockDiff, rockNor, rockArm] = await Promise.all([
+      fetch('assets/shiretoko/profiles.json').then(r => r.json()),
+      fetch('assets/shiretoko/skeletons.json').then(r => r.json()),
+      loadTex('assets/tex/coast_sand_04_diff.jpg', { srgb: true, repeat: 44 }),
+      loadTex('assets/tex/coast_sand_04_nor_gl.jpg', { srgb: false, repeat: 44 }),
+      loadTex('assets/tex/coast_sand_04_arm.jpg', { srgb: false, repeat: 44 }),
+      loadTex('assets/tex/aerial_rocks_02_diff.jpg', { srgb: true, repeat: 2 }),
+      loadTex('assets/tex/aerial_rocks_02_nor_gl.jpg', { srgb: false, repeat: 2 }),
+      loadTex('assets/tex/aerial_rocks_02_arm.jpg', { srgb: false, repeat: 2 }),
+    ]);
+
+    const bioNames = [
+      'fuusenuo', 'namedango', 'hoteiuo', 'ookamiuo',
+      'hokke', 'ezomebaru', 'suketoudara', 'gomafuazarashi',
+      'mizudako', 'hanasakigani', 'clione',
+    ];
+    const bioTex = {};
+    await Promise.all(bioNames.map(async n => {
+      bioTex[n] = await loadTex(`assets/shiretoko/${n}.png`, { srgb: true });
+    }));
+
+    // 1. Dark volcanic seabed
+    const sandMat = new THREE.MeshStandardMaterial({
+      map: sandDiff, normalMap: sandNor, normalScale: new THREE.Vector2(1.0, 1.0),
+      aoMap: sandArm, roughnessMap: sandArm, roughness: 0.88, metalness: 0.0, envMapIntensity: 0.30,
+    });
+    patchColdUnderwaterMat(sandMat, { key: 'okh_sand', isRock: false, ripple: true });
+    const sandGeo = new THREE.PlaneGeometry(420, 420, 230, 230);
+    sandGeo.rotateX(-Math.PI / 2);
+    const sp = sandGeo.attributes.position;
+    for (let i = 0; i < sp.count; i++) sp.setY(i, floorH(sp.getX(i), sp.getZ(i)));
+    sandGeo.computeVertexNormals();
+    const sandMesh = new THREE.Mesh(sandGeo, sandMat);
+    sandMesh.receiveShadow = true;
+    scene.add(sandMesh);
+
+    // 2. Dark Shiretoko volcanic reefs & eastern Nemuro Strait slope
+    const rockMat = new THREE.MeshStandardMaterial({
+      map: rockDiff, normalMap: rockNor, normalScale: new THREE.Vector2(1.3, 1.3),
+      aoMap: rockArm, roughnessMap: rockArm, roughness: 0.84, metalness: 0.04, envMapIntensity: 0.44,
+    });
+    patchColdUnderwaterMat(rockMat, { key: 'okh_rock', isRock: true, ripple: false });
+    const rawRockGeo = new THREE.IcosahedronGeometry(1, 5);
+    rawRockGeo.deleteAttribute('uv');
+    const rockGeo = mergeVertices(rawRockGeo, 1e-4);
+    const rp = rockGeo.attributes.position;
+    const rv = new THREE.Vector3();
+    const rockUvs = new Float32Array(rp.count * 2);
+    for (let i = 0; i < rp.count; i++) {
+      rv.fromBufferAttribute(rp, i).normalize();
+      const strata = 0.06 * Math.sin(rv.y * 9.5 + Math.sin(rv.x * 4.2 + rv.z * 3.8) * 1.4);
+      const disp = 1
+        + 0.19 * Math.sin(rv.x * 3.2 + rv.y * 1.8) * Math.cos(rv.z * 2.9 - rv.y * 1.4)
+        + 0.10 * Math.sin(rv.x * 6.2 + rv.z * 5.8 + 0.8)
+        + 0.05 * Math.cos(rv.y * 10.0 - rv.x * 5.8 + rv.z * 5.1)
+        + strata;
+      rv.multiplyScalar(disp);
+      rp.setXYZ(i, rv.x, rv.y, rv.z);
+      rockUvs[i * 2] = 0.5 + rv.x * 0.5;
+      rockUvs[i * 2 + 1] = 0.5 + rv.z * 0.5;
+    }
+    rockGeo.setAttribute('uv', new THREE.BufferAttribute(rockUvs, 2));
+    rockGeo.computeVertexNormals();
+
+    const rockSpecs = [], kelpRocks = [], deepRocks = [];
+    const camAnchors = [[-1.5, 3.5], [-5.8, 1.8], [11.8, 3.8]];
+    const nearCamera = (x, z) => camAnchors.some(([cx, cz]) => Math.hypot(x - cx, z - cz) < 3.6);
+    const pickXZ = (cx, cz, rMin, rMax) => {
+      for (let t = 0; t < 30; t++) {
+        const a = R(0, 6.28), r = R(rMin, rMax);
+        const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
+        if (!nearCamera(x, z)) return [x, z];
+      }
+      return [cx + R(1.5, 4.0), cz + R(1.5, 4.0)];
+    };
+
+    // 羅臼昆布林ゾーン (-12, +7)
+    for (let i = 0; i < 22; i++) {
+      const [x, z] = pickXZ(-12, 7, 0, 10.5);
+      const sx = R(1.8, 3.6), sy = R(0.9, 2.0), sz = R(1.7, 3.4);
+      const rk = { x, y: floorH(x, z) - sy * 0.14, z, sx, sy, sz };
+      rockSpecs.push(rk); kelpRocks.push(rk);
+    }
+    // 北西のサブ岩礁 (-5, -14)
+    for (let i = 0; i < 10; i++) {
+      const [x, z] = pickXZ(-5, -14, 0, 8.0);
+      const sx = R(1.5, 3.0), sy = R(0.8, 1.6), sz = R(1.4, 2.8);
+      const rk = { x, y: floorH(x, z) - sy * 0.14, z, sx, sy, sz };
+      rockSpecs.push(rk); kelpRocks.push(rk);
+    }
+    // 根室海峡斜面 (+10.5..15.8, z -12..+7)
+    for (let i = 0; i < 22; i++) {
+      const x = R(10.5, 15.8), z = R(-12.5, 6.5);
+      if (nearCamera(x, z)) continue;
+      // deepカメラ正面手前(x<13.6, z>-1.5)は視界を塞がない低めの岩棚にする
+      const frontCorridor = x < 13.6 && z > -1.5;
+      const sx = R(1.9, 3.8), sy = frontCorridor ? R(1.1, 2.1) : R(2.2, 4.8), sz = R(1.9, 3.6);
+      const rk = { x, y: floorH(x, z) - sy * 0.16, z, sx, sy, sz };
+      rockSpecs.push(rk); deepRocks.push(rk);
+    }
+    // 遠景周縁の火山岩
+    for (let i = 0; i < 22; i++) {
+      const a = R(1.2, 5.2), r = R(24, 58);
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      const s = R(1.8, 4.6);
+      rockSpecs.push({ x, y: floorH(x, z) - s * 0.2, z, sx: s * R(0.9, 1.4), sy: s * R(0.5, 1.0), sz: s * R(0.9, 1.4) });
+    }
+    const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockSpecs.length);
+    rocks.castShadow = true; rocks.receiveShadow = true;
+    for (let i = 0; i < rockSpecs.length; i++) {
+      const rk = rockSpecs[i];
+      dummy.position.set(rk.x, rk.y, rk.z);
+      dummy.rotation.set(R(-0.2, 0.2), R(0, 6.28), R(-0.2, 0.2));
+      dummy.scale.set(rk.sx, rk.sy, rk.sz);
+      dummy.updateMatrix();
+      rocks.setMatrixAt(i, dummy.matrix);
+    }
+    rocks.instanceMatrix.needsUpdate = true;
+    rocks.updateMatrixWorld(true);
+    sandMesh.updateMatrixWorld(true);
+    scene.add(rocks);
+
+    const rc = new THREE.Raycaster(), rcOrig = new THREE.Vector3(), rcDown = new THREE.Vector3(0, -1, 0);
+    const surfaceMeshes = [rocks, sandMesh];
+    function rayHeight(x, z) {
+      rcOrig.set(x, 30, z);
+      rc.set(rcOrig, rcDown);
+      const hits = rc.intersectObjects(surfaceMeshes, false);
+      return hits.length ? hits[0].point.y : floorH(x, z);
+    }
+    function surfaceAt(x, z, outPos, outNrm) {
+      const y = rayHeight(x, z);
+      outPos.set(x, y, z);
+      if (outNrm) {
+        const e = 0.14;
+        outNrm.set(-(rayHeight(x + e, z) - y), e, -(rayHeight(x, z + e) - y)).normalize();
+      }
+    }
+
+    // 3. 知床・羅臼の冷水性海底植生・非魚類生物群 (実3D骨格リグ＋生態別バイオメカニクス)
+    const rig = createMarineRig({
+      scene, T, SUN_DIR, SURF, CAUSTIC_GLSL, ABSORB_GLSL,
+      scatterFn: 'okhotskOpticalScatter', floorH, rand, R, useFog: false,
+    });
+    const kelpCluster = createRausuKelp(rayHeight, surfaceAt, kelpRocks);
+    const anemones = createPlumoseAnemones(rayHeight, surfaceAt, kelpRocks);
+    createSeaUrchins(rayHeight, surfaceAt, kelpRocks);
+    const hanasakiCrabs = rig.createRiggedHanasakiCrabs(bioTex.hanasakigani, profiles.hanasakigani, rayHeight, surfaceAt, deepRocks);
+    const cliones = rig.createRiggedCliones(bioTex.clione, profiles.clione);
+    const giantOctopuses = rig.createRiggedGiantOctopuses(bioTex.mizudako, profiles.mizudako, rayHeight, surfaceAt, deepRocks);
+    const spottedSeals = rig.createRiggedSpottedSeals(bioTex.gomafuazarashi, profiles.gomafuazarashi);
+    updaters.push(
+      t => hanasakiCrabs.update(t),
+      t => cliones.update(t),
+      t => giantOctopuses.update(t),
+      t => spottedSeals.update(t),
+    );
+
+    // 4. 羅臼の魚類 (7種 360度立体体幹＋7ボーンFK脊椎＋分離胸鰭)
+    const fishSchools = {
+      fuusenuo: new rig.RiggedSchool({
+        skel: skeletons.fuusenuo, tex: bioTex.fuusenuo, count: 24, scale: 0.19, scaleVar: 0.25, spec: 0.24,
+        wiggle: 7.5, stationary: true, stationaryMode: 'suctionHop', places: anemones.centers,
+      }),
+      namedango: new rig.RiggedSchool({
+        skel: skeletons.namedango, tex: bioTex.namedango, count: 16, scale: 0.22, scaleVar: 0.25, spec: 0.24,
+        wiggle: 7.0, stationary: true, stationaryMode: 'suctionHop', places: anemones.centers.slice(2),
+      }),
+      hoteiuo: new rig.RiggedSchool({
+        skel: skeletons.hoteiuo, tex: bioTex.hoteiuo, count: 10, scale: 0.34, scaleVar: 0.20, spec: 0.22,
+        spread: [3.2, 1.4, 4.2], wiggle: 6.5, amp: 0.06, lag: 1.8, wob: 0.35, speed: 0.55,
+        path: (t, o) => o.set(16.5 + Math.sin(t * 0.04) * 2.2, 4.4 + Math.sin(t * 0.08) * 1.2, -3.5 + Math.cos(t * 0.036) * 5.2),
+      }),
+      ezomebaru: new rig.RiggedSchool({
+        skel: skeletons.ezomebaru, tex: bioTex.ezomebaru, count: 48, scale: 0.34, scaleVar: 0.22, spec: 0.34,
+        spread: [3.8, 1.2, 3.8], wiggle: 9.0, amp: 0.065, lag: 1.6, wob: 0.28,
+        path: (t, o) => o.set(-10.5 + Math.sin(t * 0.042) * 3.8, 6.2 + Math.sin(t * 0.09) * 0.9, 6.2 + Math.cos(t * 0.038) * 3.8),
+      }),
+      hokke: new rig.RiggedSchool({
+        skel: skeletons.hokke, tex: bioTex.hokke, count: 160, scale: 0.44, scaleVar: 0.20, spec: 0.58,
+        spread: [5.5, 1.8, 6.0], wiggle: 13.0, amp: 0.075, lag: 1.4, wob: 0.36, speed: 1.15,
+        path: (t, o) => o.set(18.5 + Math.sin(t * 0.055) * 6.5, 8.8 + Math.sin(t * 0.11) * 2.0, -3.5 + Math.cos(t * 0.048) * 11.5),
+      }),
+      suketoudara: new rig.RiggedSchool({
+        skel: skeletons.suketoudara, tex: bioTex.suketoudara, count: 100, scale: 0.52, scaleVar: 0.20, spec: 0.52,
+        spread: [5.8, 1.8, 6.5], wiggle: 10.5, amp: 0.072, lag: 1.8, wob: 0.32, speed: 0.85,
+        path: (t, o) => o.set(22.5 + Math.sin(t * 0.042 + 1.4) * 5.2, 3.2 + Math.sin(t * 0.09) * 1.8, -4.0 + Math.cos(t * 0.038 + 1.4) * 12.5),
+      }),
+      ookamiuo: new rig.RiggedSchool({
+        skel: skeletons.ookamiuo, tex: bioTex.ookamiuo, count: 4, scale: 1.15, scaleVar: 0.16, spec: 0.26,
+        spread: [1.5, 0.55, 2.8], wiggle: 4.8, amp: 0.095, lag: 3.0, wob: 0.18, speed: 0.28,
+        path: (t, o) => o.set(16.4 + Math.sin(t * 0.04) * 1.5, 4.2 + Math.sin(t * 0.065) * 0.55, -2.8 + Math.cos(t * 0.035) * 4.5),
+      }),
+    };
+    Object.values(fishSchools).forEach(s => updaters.push(t => s.update(t)));
+
+    // 5. 生き物ガイド登録 (13種)
+    guideTargets.push(
+      { name: 'クリオネ (ハダカカメガイ)', desc: '翼足を8の字に羽ばたいて垂直に舞い、時に翼をたたみ休む「流氷の天使」', getPos: o => cliones.getAnchorPos(o) },
+      { name: 'ゴマフアザラシ', desc: '後肢の交互ストロークとグライドで泳ぎ、開水路へ呼吸に浮上する氷海の鰭脚類', getPos: o => spottedSeals.getAnchorPos(o) },
+      { name: 'フウセンウオ', desc: '腹吸盤で岩やイソギンチャクに吸着し、小刻みなホップで移り棲むダンゴウオ', getPos: o => fishSchools.fuusenuo.anchor(o) },
+      { name: 'ナメダンゴ', desc: '滑らかな斑模様をまとった北海の丸い吸盤魚', getPos: o => fishSchools.namedango.anchor(o) },
+      { name: '羅臼昆布 (オニコンブ)', desc: '海面へ揺れ伸び、北の海の豊かな命を支える巨大な昆布林', getPos: o => o.copy(kelpCluster.center) },
+      { name: 'ヒダベリイソギンチャク', desc: '岩肌に白い花畑のように広がる羽毛状の冷水性イソギンチャク', getPos: o => o.copy(anemones.centers[0]) },
+      { name: 'エゾメバル (ガヤ)', desc: '羅臼昆布の根元で密な群れを作る北海道の根魚', getPos: o => fishSchools.ezomebaru.anchor(o) },
+      { name: 'オオカミウオ', desc: '長い体をくねらせ根室海峡斜面の岩穴周辺を巡回する北洋の主', getPos: o => fishSchools.ookamiuo.anchor(o) },
+      { name: 'ミズダコ', desc: 'パルス式ジェット推進で巡航し、岩棚では8本腕で匍匐・跳躍する巨大軟体動物', getPos: o => giantOctopuses.getAnchorPos(o) },
+      { name: 'ハナサキガニ', desc: '交互三脚歩容で前方向・斜め方向へ火山岩棚を歩き、鋏で岩肌を探る異尾甲殻類', getPos: o => hanasakiCrabs.getAnchorPos(o) },
+      { name: 'ホテイウオ (ゴッコ)', desc: '冬の羅臼沿岸へやってくる愛嬌ある丸い冷水魚', getPos: o => fishSchools.hoteiuo.anchor(o) },
+      { name: 'ホッケ', desc: '根室海峡の中層を大群で回遊するオホーツクの代表魚', getPos: o => fishSchools.hokke.anchor(o) },
+      { name: 'スケトウダラ', desc: '氷の恵みが育てた冷たい深みを群泳する銀色のタラ類', getPos: o => fishSchools.suketoudara.anchor(o) },
+    );
+
+    // 6. 3ゾーン＋自動遊泳のカメラ軌道
+    cameraZones = {
+      auto(t, o) {
+        const x = Math.sin(t * 0.024) * 14.0 - 1.0;
+        const z = Math.cos(t * 0.020) * 13.0 + 1.0;
+        const safeY = Math.max(floorH(x, z) + 3.8, rayHeight(x, z) + 2.4, 5.0);
+        return o.set(x, safeY + Math.sin(t * 0.12) * 0.65, z);
+      },
+      ice(t, o) {
+        const x = -1.5 + Math.sin(t * 0.04) * 1.1;
+        const z = 3.5 + Math.cos(t * 0.036) * 1.1;
+        return o.set(x, 13.8 + Math.sin(t * 0.14) * 0.35, z);
+      },
+      konbu(t, o) {
+        const x = -5.8 + Math.sin(t * 0.045) * 1.0;
+        const z = 1.8 + Math.cos(t * 0.040) * 1.0;
+        return o.set(x, Math.max(floorH(x, z) + 3.4, rayHeight(x, z) + 2.2) + Math.sin(t * 0.14) * 0.25, z);
+      },
+      deep(t, o) {
+        const x = 11.8 + Math.sin(t * 0.042) * 0.8;
+        const z = 3.8 + Math.cos(t * 0.038) * 1.0;
+        return o.set(x, Math.max(floorH(x, z) + 2.6, rayHeight(x, z) + 2.0, 5.8) + Math.sin(t * 0.13) * 0.25, z);
+      },
+    };
+
+    const loading = document.getElementById('loading');
+    loading.style.opacity = 0;
+    setTimeout(() => loading.remove(), 1200);
+  } catch (err) {
+    console.error(err);
+    document.getElementById('error').style.display = 'flex';
+  }
+}
+
+// ---------------------------------------------------------------- camera controls & mode switching
+let mode = 'auto';
+let yaw = 0.55, pitch = 0.06, tYaw = yaw, tPitch = pitch;
+let dragging = false, lastX = 0, lastY = 0, lastInteract = -100;
+const cvs = renderer.domElement;
+
+cvs.addEventListener('pointerdown', e => {
+  dragging = true; lastX = e.clientX; lastY = e.clientY;
+  cvs.setPointerCapture(e.pointerId); lastInteract = T.value;
+});
+cvs.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  tYaw += (e.clientX - lastX) * 0.0035;
+  tPitch = THREE.MathUtils.clamp(tPitch + (e.clientY - lastY) * 0.0035, -1.15, 1.32);
+  lastX = e.clientX; lastY = e.clientY; lastInteract = T.value;
+});
+const endDrag = () => { dragging = false; };
+cvs.addEventListener('pointerup', endDrag);
+cvs.addEventListener('pointercancel', endDrag);
+
+const zoneTargetYaw = { auto: 0.55, ice: -0.24, konbu: 2.29, deep: -0.42 };
+const zoneTargetPitch = { auto: 0.06, ice: 0.42, konbu: 0.06, deep: -0.15 };
+const zoneDescriptions = {
+  auto: '🌊 知床・羅臼 — 流氷の割れ目から翡翠色の光が降り注ぎ、羅臼昆布林と冷水性生物が命を繋ぐオホーツクの海',
+  ice: '🧊 流氷直下 — 海面下の流氷底にアイスアルジーが息づき、光柱の中をクリオネとゴマフアザラシが舞う氷の天蓋',
+  konbu: '🌿 羅臼昆布林 — 巨大なオニコンブが揺れ、白いヒダベリイソギンチャクやフウセンウオ・エゾメバルが棲む浅瀬',
+  deep: '❄️ 根室海峡斜面 — 急峻な火山岩斜面でオオカミウオ・ミズダコ・ハナサキガニが息づき、ホッケ・スケトウダラが群泳する冷海',
+};
+const zoneInfoEl = document.getElementById('zoneInfo');
+document.querySelectorAll('button[data-mode]').forEach(btn => {
+  btn.onclick = () => {
+    mode = btn.dataset.mode;
+    document.querySelectorAll('button[data-mode]').forEach(b => b.classList.toggle('active', b === btn));
+    if (zoneInfoEl && zoneDescriptions[mode]) zoneInfoEl.textContent = zoneDescriptions[mode];
+    if (mode !== 'auto') {
+      tYaw = zoneTargetYaw[mode];
+      tPitch = zoneTargetPitch[mode];
+      lastInteract = T.value;
+    }
+  };
+});
+
+const initMode = new URLSearchParams(location.search).get('mode');
+if (initMode && zoneDescriptions[initMode]) {
+  const modeBtn = document.querySelector(`button[data-mode="${initMode}"]`);
+  if (modeBtn) {
+    modeBtn.click();
+    if (initMode !== 'auto') { yaw = tYaw; pitch = tPitch; }
+  }
+}
+
+document.getElementById('backSelectBtn').onclick = () => {
+  document.body.style.transition = 'opacity 0.35s ease';
+  document.body.style.opacity = '0';
+  setTimeout(() => { location.href = 'index.html#select'; }, 280);
+};
+addEventListener('pageshow', () => { document.body.style.opacity = '1'; });
+
+// ---------------------------------------------------------------- UI: intro, auto-hide, guide, Arctic ice audio, fullscreen
+const intro = document.getElementById('intro');
+setTimeout(() => (intro.style.opacity = 0), 3800);
+
+let idleTimer;
+const wake = () => {
+  document.body.classList.remove('idle');
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => document.body.classList.add('idle'), 4000);
+};
+['pointermove', 'pointerdown', 'keydown'].forEach(ev => addEventListener(ev, wake));
+wake();
+
+let guideOn = false;
+const guideLayer = document.getElementById('guideLayer');
+const guideBtn = document.getElementById('guideBtn');
+guideBtn.onclick = () => {
+  guideOn = !guideOn;
+  guideBtn.classList.toggle('active', guideOn);
+  guideLayer.classList.toggle('on', guideOn);
+};
+
+document.getElementById('fsBtn').onclick = () => {
+  if (document.fullscreenElement) document.exitFullscreen();
+  else document.documentElement.requestFullscreen?.();
+};
+
+let audio = null;
+let soundOn = false;
+
+function createAudio() {
+  const ctx = new (window.AudioContext || window.webkitAudioContext)();
+  const master = ctx.createGain();
+  master.gain.value = 0;
+  master.connect(ctx.destination);
+
+  // 1. 根室海峡の重い寒冷潮流 (8秒ステレオ・ブラウンノイズ + 低域LFO)
+  const curLen = ctx.sampleRate * 8;
+  const curBuf = ctx.createBuffer(2, curLen, ctx.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = curBuf.getChannelData(ch); let last = 0;
+    for (let i = 0; i < curLen; i++) { last = (last + 0.018 * (Math.random() * 2 - 1)) / 1.018; d[i] = last * 3.1; }
+  }
+  const src = ctx.createBufferSource(); src.buffer = curBuf; src.loop = true;
+  const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 220; lp.Q.value = 0.9;
+  const lfo = ctx.createOscillator(); lfo.frequency.value = 0.055;
+  const lfoG = ctx.createGain(); lfoG.gain.value = 95; lfo.connect(lfoG).connect(lp.frequency);
+  const bedGain = ctx.createGain(); bedGain.gain.value = 0.58;
+  src.connect(lp).connect(bedGain).connect(master); src.start(); lfo.start();
+
+  // ステレオディレイ残響
+  const verbIn = ctx.createGain(); verbIn.gain.value = 0.45;
+  const delayL = ctx.createDelay(1.2); delayL.delayTime.value = 0.37;
+  const delayR = ctx.createDelay(1.2); delayR.delayTime.value = 0.53;
+  const fbL = ctx.createGain(); fbL.gain.value = 0.40;
+  const fbR = ctx.createGain(); fbR.gain.value = 0.38;
+  const vLp = ctx.createBiquadFilter(); vLp.type = 'lowpass'; vLp.frequency.value = 820;
+  const merger = ctx.createChannelMerger(2);
+  verbIn.connect(delayL); verbIn.connect(delayR);
+  delayL.connect(fbL).connect(vLp).connect(delayR);
+  delayR.connect(fbR).connect(delayL);
+  delayL.connect(merger, 0, 0);
+  delayR.connect(merger, 0, 1);
+  merger.connect(master);
+
+  // 2. 流氷同士が擦れ合う低い軋み＆氷裂音
+  const crackBuf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * 0.04), ctx.sampleRate);
+  const cd = crackBuf.getChannelData(0);
+  for (let i = 0; i < cd.length; i++) cd[i] = (Math.random() * 2 - 1) * Math.exp(-i / (ctx.sampleRate * 0.008));
+
+  const iceCreak = () => {
+    if (soundOn && ctx.state === 'running') {
+      const now = ctx.currentTime;
+      if (Math.random() < 0.62) {
+        // 深い氷の軋み唸り
+        const o = ctx.createOscillator(), fm = ctx.createOscillator(), fmG = ctx.createGain();
+        const g = ctx.createGain(), bp = ctx.createBiquadFilter(), pan = ctx.createStereoPanner();
+        const dur = R(1.2, 2.8), baseF = R(78, 165);
+        o.type = 'sawtooth'; o.frequency.setValueAtTime(baseF, now);
+        o.frequency.linearRampToValueAtTime(baseF * R(0.75, 1.25), now + dur);
+        fm.frequency.value = R(6, 16); fmG.gain.value = R(12, 32);
+        fm.connect(fmG).connect(o.frequency);
+        bp.type = 'bandpass'; bp.frequency.value = R(180, 420); bp.Q.value = 2.4;
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.linearRampToValueAtTime(0.032, now + dur * 0.35);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+        pan.pan.value = R(-0.7, 0.7);
+        o.connect(bp).connect(g).connect(pan);
+        pan.connect(master); pan.connect(verbIn);
+        o.start(now); fm.start(now); o.stop(now + dur + 0.05); fm.stop(now + dur + 0.05);
+      } else {
+        // パキッと澄んだ氷の破断音
+        const s = ctx.createBufferSource(); s.buffer = crackBuf;
+        const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = R(650, 1750); bp.Q.value = 3.2;
+        const g = ctx.createGain(); g.gain.value = R(0.03, 0.07);
+        const pan = ctx.createStereoPanner(); pan.pan.value = R(-0.8, 0.8);
+        s.connect(bp).connect(g).connect(pan); pan.connect(master); pan.connect(verbIn);
+        s.start(now);
+      }
+    }
+    setTimeout(iceCreak, R(2200, 6200));
+  };
+  setTimeout(iceCreak, 900);
+
+  // 3. 上昇する冷海の泡音
+  const blip = () => {
+    if (soundOn && ctx.state === 'running') {
+      const now = ctx.currentTime, n = Math.random() < 0.3 ? Math.floor(R(2, 5)) : 1;
+      for (let i = 0; i < n; i++) {
+        const t0 = now + i * R(0.06, 0.18), f = R(320, 960);
+        const o = ctx.createOscillator(), g = ctx.createGain(), pan = ctx.createStereoPanner();
+        o.type = 'sine'; o.frequency.setValueAtTime(f, t0); o.frequency.exponentialRampToValueAtTime(f * R(1.6, 2.5), t0 + 0.075);
+        g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(R(0.009, 0.026), t0 + 0.009);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.13);
+        pan.pan.value = R(-0.8, 0.8);
+        o.connect(g).connect(pan).connect(master); o.start(t0); o.stop(t0 + 0.16);
+      }
+    }
+    setTimeout(blip, R(850, 3400));
+  };
+  blip();
+
+  return { ctx, master };
+}
+const soundBtn = document.getElementById('soundBtn');
+soundBtn.onclick = async () => {
+  soundOn = !soundOn;
+  if (!audio) audio = createAudio();
+  const { ctx, master } = audio;
+  if (soundOn && ctx.state === 'suspended') await ctx.resume();
+  master.gain.cancelScheduledValues(ctx.currentTime);
+  master.gain.setValueAtTime(master.gain.value, ctx.currentTime);
+  master.gain.linearRampToValueAtTime(soundOn ? 0.62 : 0, ctx.currentTime + 1.2);
+  soundBtn.textContent = soundOn ? '🔊 サウンド' : '🔇 サウンド';
+  soundBtn.classList.toggle('active', soundOn);
+};
+
+// ---------------------------------------------------------------- guide labels updater
+const tagPool = [];
+const gPos = new THREE.Vector3(), gProj = new THREE.Vector3();
+function updateGuideLabels() {
+  if (!guideOn || !guideTargets.length) return;
+  while (tagPool.length < 7) {
+    const el = document.createElement('div');
+    el.className = 'tag';
+    el.innerHTML = '<b></b><span></span>';
+    guideLayer.appendChild(el);
+    tagPool.push(el);
+  }
+  const cand = [];
+  for (const gt of guideTargets) {
+    gt.getPos(gPos);
+    const dist = gPos.distanceTo(camera.position);
+    if (dist > 30 || dist < 1.0) continue;
+    gProj.copy(gPos).project(camera);
+    if (gProj.z < -1 || gProj.z > 1) continue;
+    const sx = (gProj.x * 0.5 + 0.5) * innerWidth;
+    const sy = (-gProj.y * 0.5 + 0.5) * innerHeight;
+    if (sx < 70 || sx > innerWidth - 70 || sy < 50 || sy > innerHeight - 90) continue;
+    cand.push({ gt, dist, sx, sy });
+  }
+  cand.sort((a, b) => a.dist - b.dist);
+  const placed = [];
+  for (const c of cand) {
+    if (placed.some(p => Math.abs(p.sx - c.sx) < 220 && Math.abs(p.sy - c.sy) < 72)) continue;
+    placed.push(c);
+    if (placed.length >= 7) break;
+  }
+  for (let i = 0; i < tagPool.length; i++) {
+    const el = tagPool[i];
+    if (i < placed.length) {
+      const p = placed[i];
+      const sx = THREE.MathUtils.clamp(p.sx, 132, innerWidth - 132);
+      const sy = THREE.MathUtils.clamp(p.sy, 96, innerHeight - 88);
+      el.style.display = 'block';
+      el.style.left = `${sx}px`;
+      el.style.top = `${sy - 14}px`;
+      el.style.opacity = String(THREE.MathUtils.clamp(1.25 - p.dist / 28, 0.42, 0.96));
+      el.firstElementChild.textContent = p.gt.name;
+      el.lastElementChild.textContent = p.gt.desc;
+    } else {
+      el.style.display = 'none';
+    }
+  }
+}
+
+// ---------------------------------------------------------------- loop & resize
+function onResize() {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  composer.setSize(innerWidth, innerHeight);
+  bloomPass.setSize(innerWidth, innerHeight);
+  underwaterLensPass.uniforms.uRes.value.set(innerWidth, innerHeight);
+  updatePointScale();
+}
+addEventListener('resize', onResize);
+onResize();
+
+const clock = new THREE.Clock();
+const camTarget = new THREE.Vector3(-1.0, 7.5, 2.0);
+camera.position.copy(camTarget);
+const sunProj = new THREE.Vector3();
+const camFwd = new THREE.Vector3();
+
+initWorld();
+
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.1);
+  const t = (T.value += dt);
+
+  if (cameraZones) {
+    cameraZones[mode](t, camTarget);
+    camera.position.lerp(camTarget, 1 - Math.exp(-dt * (mode === 'auto' ? 1.3 : 2.2)));
+  }
+
+  if (t - lastInteract > 8 && !dragging) {
+    if (mode === 'auto') {
+      tYaw += dt * 0.022;
+      tPitch += (0.06 - tPitch) * dt * 0.15;
+    } else {
+      tYaw += Math.sin(t * 0.14) * dt * 0.012;
+    }
+  }
+  const k = 1 - Math.exp(-dt * 4);
+  yaw += (tYaw - yaw) * k;
+  pitch += (tPitch - pitch) * k;
+  camera.rotation.set(
+    pitch + Math.sin(t * 0.21) * 0.014,
+    yaw + Math.sin(t * 0.13) * 0.018,
+    Math.sin(t * 0.28) * 0.01
+  );
+
+  camera.getWorldDirection(camFwd);
+  const sunAlign = camFwd.dot(SUN_DIR);
+  sunProj.copy(camera.position).addScaledVector(SUN_DIR, 100).project(camera);
+  underwaterLensPass.uniforms.uSunScreen.value.set(sunProj.x * 0.5 + 0.5, sunProj.y * 0.5 + 0.5);
+  underwaterLensPass.uniforms.uSunVis.value = THREE.MathUtils.clamp((sunAlign - 0.12) / 0.65, 0, 1);
+
+  for (const fn of updaters) fn(t);
+  updateGuideLabels();
+
+  composer.render();
+});
+</script>
+</body>
+</html>

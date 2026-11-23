@@ -8,8 +8,10 @@ Three.js を用いて日本各地の海中生態系を探索するインタラ�
 - `seas.js`: シリーズ収録海域のメタデータ・座標・カラーテーマ定義（現在は Vol.01〜06 を収録）
 - `genkai.html`: **Vol.01 玄界灘（福岡県・筑前海）** Three.js リアルタイム 3D 海中シーン（`?mode=kelp|reef|isoyake` の直リンクおよび「海域選択」への戻りボタン対応）
 - `kerama.html`: **Vol.02 慶良間諸島（ケラマブルー）** Three.js リアルタイム 3D 亜熱帯サンゴ礁シーン（`?mode=coral|sand|drop` の直リンクおよび「海域選択」への戻りボタン対応）
+- `shiretoko.html`: **Vol.03 知床・羅臼（北海道・オホーツク海）** Three.js リアルタイム 3D 流氷海＆羅臼昆布林シーン（`?mode=ice|konbu|deep` の直リンクおよび「海域選択」への戻りボタン対応）
 - `assets/bio/`: 玄界灘向け生物切り抜きテクスチャ（24種 PNG）および 3D 厚みプロファイル `profiles.json`
 - `assets/kerama/`: 慶良間諸島向け生物切り抜きテクスチャ（11種 PNG）および 3D 厚みプロファイル `profiles.json`
+- `assets/shiretoko/`: 知床・羅臼向け生物切り抜きテクスチャ（11種 PNG）および 3D 厚みプロファイル `profiles.json`
 - `assets/tex/`: 海底砂地・岩礁用 PBR テクスチャ（`coast_sand_04_*`, `aerial_rocks_02_*`）
 - `.nojekyll`: GitHub Pages での静的ファイル配信を有効化する設定ファイル
 
@@ -17,7 +19,7 @@ Three.js を用いて日本各地の海中生態系を探索するインタラ�
 
 1. **Vol.01 玄界灘（福岡県・筑前海）** — 公開中（`genkai.html`）
 2. **Vol.02 慶良間諸島（沖縄県）** — 公開中（`kerama.html`）
-3. **Vol.03 知床・羅臼（北海道）** — 制作予定（COMING SOON）
+3. **Vol.03 知床・羅臼（北海道）** — 公開中（`shiretoko.html`）
 4. **Vol.04 駿河湾（静岡県）** — 制作予定（COMING SOON）
 5. **Vol.05 小笠原諸島（東京都）** — 制作予定（COMING SOON）
 6. **Vol.06 瀬戸内海（多島海）** — 制作予定（COMING SOON）
