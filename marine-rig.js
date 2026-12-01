@@ -535,13 +535,14 @@ export function createMarineRig(env) {
     };
   }
 
-  function createRiggedFishMat(tex, skel, { spec = 0.32, isBody = false } = {}) {
+  function createRiggedFishMat(tex, skel, { spec = 0.32, isBody = false, biolumMode = 0, biolumCol = [0.42, 0.88, 1.0] } = {}) {
     const preset = GAIT_PRESETS[skel.gait] || GAIT_PRESETS.carangiform;
     const boneZ = getFishBoneZ(skel);
     const isAng = skel.gait === 'anguilliform';
     const baseUniforms = {
       uTime: T, uMap: { value: tex }, uSun: { value: SUN_DIR }, uSurf: { value: SURF }, uSpec: { value: spec },
       uBoneZ: { value: boneZ }, uGaitW: { value: preset.w }, uTurnW: { value: preset.turn },
+      uBiolumMode: { value: biolumMode }, uBiolumCol: { value: new THREE.Vector3(...biolumCol) },
     };
     const uniforms = useFog ? { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...baseUniforms } : baseUniforms;
 
@@ -664,7 +665,7 @@ export function createMarineRig(env) {
           gl_Position = projectionMatrix * mvPosition;
           ${useFog ? '#include <fog_vertex>' : ''}
         }`,
-      fragmentShader: `uniform sampler2D uMap; uniform float uTime, uSurf, uSpec; uniform vec3 uSun;
+      fragmentShader: `uniform sampler2D uMap; uniform float uTime, uSurf, uSpec, uBiolumMode; uniform vec3 uSun, uBiolumCol;
         varying vec2 vUv; varying vec3 vWorld; varying vec3 vN; varying vec3 vTan; varying float vTint; varying vec4 vPart;
         ${useFog ? '#include <fog_pars_fragment>' : ''}
         ${CAUSTIC_GLSL}
@@ -708,6 +709,21 @@ export function createMarineRig(env) {
           float clearcoatSpec = pow(ndh, 88.0) * 1.05 * mix(0.35, 1.0, diff) * (0.35 + uSpec) * depthFac;
           lit += vec3(0.72, 0.96, 1.0) * (scaleGlint * 0.72 + clearcoatSpec * (0.65 + 0.55 * fres));
 
+          if (uBiolumMode > 0.5 && uBiolumMode < 1.5) {
+            // ハダカイワシ：腹側発光器(photophore)の青白明滅
+            float bellyMask = smoothstep(0.46, 0.24, vUv.y) * smoothstep(0.18, 0.34, vUv.x) * smoothstep(0.86, 0.72, vUv.x);
+            float cyanDots = smoothstep(0.05, 0.28, texel.b - texel.r * 0.65) * smoothstep(0.32, 0.72, texel.b);
+            float pulse = 0.65 + 0.35 * sin(uTime * 2.8 + vTint * 18.0 + vUv.x * 16.0);
+            lit += uBiolumCol * bellyMask * cyanDots * pulse * 1.45;
+          } else if (uBiolumMode > 1.5) {
+            // チョウチンアンコウ：頭部前方上部の提灯エスカ発光
+            float lureArea = smoothstep(0.68, 0.80, vUv.x) * smoothstep(0.54, 0.68, vUv.y);
+            float lum = dot(texel.rgb, vec3(0.3, 0.59, 0.11));
+            float glowMask = lureArea * smoothstep(0.46, 0.82, lum);
+            float lurePulse = 0.82 + 0.28 * sin(uTime * 2.2 + vTint * 12.0);
+            lit += uBiolumCol * glowMask * lurePulse * 2.2;
+          }
+
           lit = ${scatterFn}(lit, vWorld, cameraPosition, uSun);
           gl_FragColor = vec4(lit, ${isBody ? '1.0' : 'clamp(alpha, 0.0, 1.0)'});
           ${useFog ? '#include <fog_fragment>' : ''}
@@ -720,13 +736,14 @@ export function createMarineRig(env) {
       skel, tex, count, scale, scaleVar = 0.24, spec = 0.32, spread = [3, 1, 3],
       path = null, speed = 1, wiggle = 9, amp = 0.55, lag = 1.5, wob = 0.35,
       stationary = false, stationaryMode = null, places = null,
+      biolumMode = 0, biolumCol = [0.42, 0.88, 1.0],
     }) {
       const detail = (scale >= 0.45 || count <= 12) ? 'high' : (count >= 40 && scale < 0.45) ? 'low' : 'med';
       const { bodyGeo, finGeo } = buildRiggedFishGeo(skel, detail);
       this.bodyGeo = bodyGeo;
       this.finGeo = finGeo;
-      this.bodyMat = createRiggedFishMat(tex, skel, { spec, isBody: true });
-      this.finMat = createRiggedFishMat(tex, skel, { spec, isBody: false });
+      this.bodyMat = createRiggedFishMat(tex, skel, { spec, isBody: true, biolumMode, biolumCol });
+      this.finMat = createRiggedFishMat(tex, skel, { spec, isBody: false, biolumMode, biolumCol });
       this.bodyMesh = new THREE.InstancedMesh(bodyGeo, this.bodyMat, count);
       this.finMesh = new THREE.InstancedMesh(finGeo, this.finMat, count);
       this.finMesh.instanceMatrix = this.bodyMesh.instanceMatrix;
@@ -2540,6 +2557,1424 @@ export function createMarineRig(env) {
     return { update, getAnchorPos(out) { return path(T.value, out); } };
   }
 
+  // ================================================================ RIG 9 (Vol.04): 3D GIANT SPIDER CRAB (タカアシガニ) + 8-LEG IK
+  function createRiggedSpiderCrabs(crabTex, _profile, rayHeight, surfaceAt, slopeRocks) {
+    // 1. Pear-shaped spiny carapace (u: 0.25..0.52, v: 0.34..0.66 of takaashigani.png)
+    const caraRaw = new THREE.IcosahedronGeometry(0.17, 3);
+    const cp = caraRaw.attributes.position;
+    for (let i = 0; i < cp.count; i++) {
+      let x = cp.getX(i), y = cp.getY(i), z = cp.getZ(i);
+      const zn = clamp((z + 0.17) / 0.34, 0, 1);
+      const pearW = lerp(1.06, 0.58, Math.pow(zn, 1.35));
+      x *= pearW;
+      z *= 1.18;
+      if (y > 0) {
+        const bump = 0.012 * Math.sin(x * 36.0) * Math.cos(z * 32.0);
+        y = y * 0.44 + 0.014 + bump;
+      } else {
+        y = y * 0.16 - 0.008;
+      }
+      cp.setXYZ(i, x, y, z);
+    }
+    caraRaw.computeVertexNormals();
+    const caraParts = [prepRigidGeo(caraRaw, null, (x, _y, z) => [
+      clamp(0.385 + z * 0.62, 0.25, 0.52),
+      clamp(0.50 + x * 0.85, 0.34, 0.66),
+    ])];
+
+    // Twin rostrum horns + stalked eyes + dorsal tubercles
+    for (const sgn of [-1, 1]) {
+      const horn = new THREE.ConeGeometry(0.012, 0.055, 6);
+      horn.rotateX(Math.PI / 2);
+      horn.rotateY(sgn * 0.16);
+      horn.translate(sgn * 0.018, 0.015, 0.205);
+      caraParts.push(prepRigidGeo(horn, (_x, _y, _z, _u, _v, c) => c.setHex(0xe85a22), () => [0.50, 0.50]));
+      const eye = new THREE.SphereGeometry(0.011, 8, 6);
+      eye.translate(sgn * 0.030, 0.032, 0.178);
+      caraParts.push(prepRigidGeo(eye, (_x, _y, _z, _u, _v, c) => c.setHex(0x161214), () => [0.49, 0.50]));
+    }
+    const caraGeo = mergeGeometries(caraParts);
+
+    // 2. Ultra-long slender banded spider-crab limb segments (+Z 0 -> L)
+    const mkSpiderSeg = (r0, r1, L, isTip = false) => {
+      const g = new THREE.CylinderGeometry(r1, r0, L, 8, 6);
+      g.rotateX(Math.PI / 2);
+      g.translate(0, 0, L * 0.5);
+      return prepRigidGeo(g, (_x, _y, z, _u, _v, c) => {
+        const band = 0.5 + 0.5 * Math.sin((z / L) * 18.0);
+        if (isTip && z > L * 0.84) c.setHex(0xb85020);
+        else c.setRGB(lerp(1.0, 0.96, band), lerp(0.88, 0.42, band), lerp(0.76, 0.22, band));
+      }, () => [0.40, 0.50]);
+    };
+    const L1 = 0.54, L2 = 0.68;
+    const merusGeo = mkSpiderSeg(0.019, 0.015, L1, false);
+    const lowerLegGeo = mkSpiderSeg(0.014, 0.005, L2, true);
+    const clawArmGeo = mkSpiderSeg(0.018, 0.016, 0.36, false);
+    const clawForeGeo = mkSpiderSeg(0.016, 0.015, 0.30, false);
+    const palmGeo = (() => {
+      const g = new THREE.CylinderGeometry(0.018, 0.015, 0.16, 8, 2);
+      g.rotateX(Math.PI / 2);
+      g.translate(0, 0, 0.08);
+      return prepRigidGeo(g, (_x, _y, _z, _u, _v, c) => c.setHex(0xf2b086), () => [0.82, 0.45]);
+    })();
+    const dactylGeo = (() => {
+      const g = new THREE.ConeGeometry(0.009, 0.09, 6);
+      g.rotateX(Math.PI / 2);
+      g.translate(0, 0.010, 0.045);
+      return prepRigidGeo(g, (_x, _y, _z, _u, _v, c) => c.setHex(0xfff0e2), () => [0.90, 0.45]);
+    })();
+
+    const crabMat = makeSkinnedUnderwaterMat({
+      key: 'sur_spidercrab_3d', map: crabTex, roughness: 0.46, metalness: 0.05, envMapIntensity: 0.45,
+      rimCol: [0.85, 0.44, 0.24], rimStrength: 0.18,
+    });
+
+    const legConfigs = []; // 8 walking legs: 4 left (+X), 4 right (-X)
+    const hipAngles = [0.58, 0.22, -0.18, -0.58];
+    const hipZOff = [0.08, 0.02, -0.04, -0.10];
+    for (let side = 0; side < 2; side++) {
+      const sgn = side === 0 ? 1 : -1;
+      for (let p = 0; p < 4; p++) {
+        legConfigs.push({
+          side: sgn, pairIdx: p, tripod: (side + p) % 2,
+          hx: sgn * 0.11, hy: 0.01, hz: hipZOff[p],
+          restFootX: sgn * (0.82 - p * 0.04),
+          restFootZ: hipZOff[p] + Math.sin(hipAngles[p]) * 0.72,
+        });
+      }
+    }
+
+    const N = 7;
+    const caraIM = new THREE.InstancedMesh(caraGeo, crabMat, N);
+    const clawArmIM = new THREE.InstancedMesh(clawArmGeo, crabMat, N * 2);
+    const clawForeIM = new THREE.InstancedMesh(clawForeGeo, crabMat, N * 2);
+    const palmIM = new THREE.InstancedMesh(palmGeo, crabMat, N * 2);
+    const dactylIM = new THREE.InstancedMesh(dactylGeo, crabMat, N * 2);
+    const merusIM = new THREE.InstancedMesh(merusGeo, crabMat, N * 8);
+    const lowerLegIM = new THREE.InstancedMesh(lowerLegGeo, crabMat, N * 8);
+    const allIM = [caraIM, clawArmIM, clawForeIM, palmIM, dactylIM, merusIM, lowerLegIM];
+    allIM.forEach(im => { im.frustumCulled = false; });
+    scene.add(...allIM);
+
+    const crabs = [];
+    const rPos = new THREE.Vector3(), rNrm = new THREE.Vector3();
+    function pickWay(origin, prevPos, rMin, rMax) {
+      const cPos = new THREE.Vector3(), cNrm = new THREE.Vector3();
+      for (let t = 0; t < 36; t++) {
+        const a = R(0, 6.283), r = R(rMin, rMax);
+        const wx = origin.x + Math.cos(a) * r, wz = origin.z + Math.sin(a) * r;
+        surfaceAt(wx, wz, cPos, cNrm);
+        if (cNrm.y < 0.50 || Math.abs(cPos.y - prevPos.y) > 0.70) continue;
+        return cPos.clone();
+      }
+      return null;
+    }
+
+    for (let i = 0; i < N; i++) {
+      if (i < 3) sampleRockSurface(-1.8, -1.5, 4.5, 0.06, 0.56, rayHeight, surfaceAt, slopeRocks, rPos, rNrm);
+      else if (i < 5) sampleRockSurface(3.2, 2.2, 4.8, 0.05, 0.55, rayHeight, surfaceAt, slopeRocks, rPos, rNrm);
+      else sampleRockSurface(10.5, -2.5, 5.2, 0.04, 0.58, rayHeight, surfaceAt, slopeRocks, rPos, rNrm);
+
+      const w0 = rPos.clone();
+      const w1 = pickWay(w0, w0, 0.8, 2.1) || w0.clone();
+      const w2 = pickWay(w0, w1, 0.8, 2.1) || w1.clone();
+      const seg01 = w0.distanceTo(w1), seg12 = w1.distanceTo(w2), seg20 = w2.distanceTo(w0);
+      const totalLen = seg01 + seg12 + seg20;
+
+      const root = new THREE.Group();
+      const scale = i === 0 ? 1.48 : R(1.12, 1.56);
+      root.scale.setScalar(scale);
+      const bodyGrp = new THREE.Object3D();
+      root.add(bodyGrp);
+
+      const claws = [-1, 1].map(sgn => {
+        const sh = new THREE.Object3D(); sh.position.set(sgn * 0.095, 0.005, 0.13);
+        const elb = new THREE.Object3D(); elb.position.set(0, 0, 0.36);
+        const wr = new THREE.Object3D(); wr.position.set(0, 0, 0.30);
+        const pin = new THREE.Object3D(); pin.position.set(0, 0.010, 0.08);
+        wr.add(pin); elb.add(wr); sh.add(elb); bodyGrp.add(sh);
+        return { sgn, sh, elb, wr, pin };
+      });
+
+      const legs = legConfigs.map(cfg => {
+        const hipPivot = new THREE.Object3D(); hipPivot.position.set(cfg.hx, cfg.hy, cfg.hz);
+        const kneePivot = new THREE.Object3D(); kneePivot.position.set(0, 0, L1);
+        hipPivot.add(kneePivot); root.add(hipPivot);
+        const initFx = w0.x + cfg.restFootX * scale, initFz = w0.z + cfg.restFootZ * scale;
+        const initFoot = new THREE.Vector3(initFx, rayHeight(initFx, initFz), initFz);
+        return {
+          ...cfg, hipPivot, kneePivot,
+          plantedWorld: initFoot.clone(), stepStart: initFoot.clone(), stepTarget: initFoot.clone(),
+          stepping: false, stepProg: 0,
+        };
+      });
+
+      const initA = R(0, 6.283);
+      crabs.push({
+        root, bodyGrp, claws, legs, scale,
+        wps: [w0, w1, w2], segLens: [seg01, seg12, seg20], totalLen,
+        pathS: R(0, Math.max(totalLen, 0.01)), walkSpeed: R(0.14, 0.22),
+        walkDur: R(5.2, 8.0), pauseDur: R(3.8, 6.5), cycOff: rand(),
+        diagBias: R(-0.18, 0.18), walkBlend: totalLen > 0.2 ? 1 : 0,
+        clawPhase: R(0, 6.28), smoothNrm: rNrm.clone(),
+        headDir: new THREE.Vector3(Math.sin(initA), 0, Math.cos(initA)),
+        livePos: w0.clone(),
+      });
+    }
+
+    const up = new THREE.Vector3(0, 1, 0), iq = new THREE.Quaternion(), yawQ = new THREE.Quaternion(), worldUpQ = new THREE.Quaternion();
+    const invMat = new THREE.Matrix4(), idealWorld = new THREE.Vector3(), localFoot = new THREE.Vector3();
+    const zFwd = new THREE.Vector3(0, 0, 1), qHip = new THREE.Quaternion(), qKnee = new THREE.Quaternion(), mvDir = new THREE.Vector3();
+    let prevT = -1;
+
+    function update(t) {
+      const dt = prevT < 0 ? 0.016 : Math.min(Math.max(t - prevT, 0), 0.1);
+      prevT = t;
+      crabs.forEach((cr, ci) => {
+        const cycDur = cr.walkDur + cr.pauseDur;
+        const uCyc = (t / cycDur + cr.cycOff) % 1.0;
+        const isWalking = cr.totalLen > 0.2 && uCyc < (cr.walkDur / cycDur);
+        cr.walkBlend += ((isWalking ? 1.0 : 0.0) - cr.walkBlend) * (1 - Math.exp(-dt * 4.5));
+        cr.clawPhase += dt * (isWalking ? 1.1 : 2.1);
+
+        if (cr.totalLen > 0.2) {
+          cr.pathS = (cr.pathS + dt * cr.walkSpeed * cr.walkBlend) % cr.totalLen;
+          let s = cr.pathS, idxSeg = 0;
+          if (s >= cr.segLens[0]) {
+            s -= cr.segLens[0]; idxSeg = 1;
+            if (s >= cr.segLens[1]) { s -= cr.segLens[1]; idxSeg = 2; }
+          }
+          const a = cr.wps[idxSeg], b = cr.wps[(idxSeg + 1) % 3];
+          const f = clamp(s / Math.max(cr.segLens[idxSeg], 0.001), 0, 1);
+          surfaceAt(lerp(a.x, b.x, f), lerp(a.z, b.z, f), rPos, rNrm);
+          cr.smoothNrm.lerp(rNrm, 1 - Math.exp(-dt * 5.0)).normalize();
+          cr.root.position.copy(rPos).addScaledVector(cr.smoothNrm, 0.34 * cr.scale);
+
+          mvDir.set(b.x - a.x, 0, b.z - a.z);
+          if (mvDir.lengthSq() > 1e-6) {
+            mvDir.normalize();
+            const diagAng = cr.diagBias + (isWalking ? 0 : Math.sin(cr.clawPhase * 0.4) * 0.14);
+            const ca = Math.cos(diagAng), sa = Math.sin(diagAng);
+            cr.headDir.x += (mvDir.x * ca - mvDir.z * sa - cr.headDir.x) * (1 - Math.exp(-dt * 2.5));
+            cr.headDir.z += (mvDir.x * sa + mvDir.z * ca - cr.headDir.z) * (1 - Math.exp(-dt * 2.5));
+            cr.headDir.normalize();
+          }
+        } else {
+          surfaceAt(cr.wps[0].x, cr.wps[0].z, rPos, rNrm);
+          cr.smoothNrm.lerp(rNrm, 1 - Math.exp(-dt * 4.0)).normalize();
+          cr.root.position.copy(rPos).addScaledVector(cr.smoothNrm, 0.34 * cr.scale);
+        }
+
+        iq.setFromUnitVectors(up, cr.smoothNrm).slerp(worldUpQ, 0.45);
+        yawQ.setFromAxisAngle(up, Math.atan2(cr.headDir.x, cr.headDir.z));
+        cr.root.quaternion.copy(iq).multiply(yawQ);
+        cr.bodyGrp.position.y = Math.sin(cr.clawPhase * 1.1) * 0.008;
+        cr.root.updateMatrix();
+        cr.root.matrixWorld.copy(cr.root.matrix);
+        invMat.copy(cr.root.matrixWorld).invert();
+        cr.livePos.copy(cr.root.position);
+
+        const probeAmt = 0.25 + 0.75 * (1.0 - cr.walkBlend);
+        cr.claws.forEach(cl => {
+          const ph = cr.clawPhase + cl.sgn * 1.0;
+          cl.sh.rotation.set(0.18 + Math.sin(ph) * 0.16 * probeAmt, -cl.sgn * (0.28 + Math.cos(ph * 0.7) * 0.14 * probeAmt), 0);
+          cl.elb.rotation.set(0.32 + Math.cos(ph) * 0.12 * probeAmt, -cl.sgn * 0.35, 0);
+          cl.wr.rotation.set(0.18 * probeAmt, -cl.sgn * 0.24, 0);
+          cl.pin.rotation.x = -0.05 - Math.max(0, Math.sin(ph * 1.4)) * 0.36 * probeAmt;
+        });
+
+        const anyStepping = cr.legs.some(l => l.stepping);
+        if (!anyStepping) {
+          let maxStretch = 0, needTripod = -1;
+          for (const l of cr.legs) {
+            idealWorld.set(l.restFootX, -0.34, l.restFootZ).applyMatrix4(cr.root.matrixWorld);
+            idealWorld.y = rayHeight(idealWorld.x, idealWorld.z);
+            const dist = idealWorld.distanceTo(l.plantedWorld);
+            if (dist > maxStretch) { maxStretch = dist; needTripod = l.tripod; }
+          }
+          if (maxStretch > 0.24 * cr.scale && needTripod >= 0) {
+            for (const l of cr.legs) {
+              if (l.tripod === needTripod) {
+                l.stepping = true; l.stepProg = 0;
+                l.stepStart.copy(l.plantedWorld);
+                idealWorld.set(l.restFootX, -0.34, l.restFootZ).applyMatrix4(cr.root.matrixWorld);
+                idealWorld.x += cr.headDir.x * cr.walkSpeed * cr.walkBlend * 0.42;
+                idealWorld.z += cr.headDir.z * cr.walkSpeed * cr.walkBlend * 0.42;
+                idealWorld.y = rayHeight(idealWorld.x, idealWorld.z);
+                l.stepTarget.copy(idealWorld);
+              }
+            }
+          }
+        }
+
+        for (const l of cr.legs) {
+          if (l.stepping) {
+            l.stepProg = Math.min(1, l.stepProg + dt * 2.8);
+            const ease = s01(0, 1, l.stepProg);
+            idealWorld.lerpVectors(l.stepStart, l.stepTarget, ease);
+            idealWorld.y += Math.sin(ease * Math.PI) * 0.18 * cr.scale;
+            if (l.stepProg >= 1) { l.stepping = false; l.plantedWorld.copy(l.stepTarget); }
+          } else {
+            idealWorld.copy(l.plantedWorld);
+          }
+          localFoot.copy(idealWorld).applyMatrix4(invMat);
+          const { dir1, dir2 } = solveCrabLegIK(l.hx, l.hy, l.hz, localFoot.x, localFoot.y, localFoot.z, L1, L2);
+          qHip.setFromUnitVectors(zFwd, dir1);
+          l.hipPivot.quaternion.copy(qHip);
+          qKnee.setFromUnitVectors(zFwd, dir2);
+          l.kneePivot.quaternion.copy(qHip).invert().multiply(qKnee);
+        }
+
+        cr.root.updateMatrixWorld(true);
+        caraIM.setMatrixAt(ci, cr.bodyGrp.matrixWorld);
+        cr.claws.forEach((cl, ki) => {
+          clawArmIM.setMatrixAt(ci * 2 + ki, cl.sh.matrixWorld);
+          clawForeIM.setMatrixAt(ci * 2 + ki, cl.elb.matrixWorld);
+          palmIM.setMatrixAt(ci * 2 + ki, cl.wr.matrixWorld);
+          dactylIM.setMatrixAt(ci * 2 + ki, cl.pin.matrixWorld);
+        });
+        cr.legs.forEach((l, li) => {
+          merusIM.setMatrixAt(ci * 8 + li, l.hipPivot.matrixWorld);
+          lowerLegIM.setMatrixAt(ci * 8 + li, l.kneePivot.matrixWorld);
+        });
+      });
+      allIM.forEach(im => { im.instanceMatrix.needsUpdate = true; });
+    }
+    update(0);
+    return { update, getAnchorPos(out) { return out.copy(crabs[0].livePos); } };
+  }
+
+  // ================================================================ RIG 10 (Vol.04): 3D TRANSLUCENT BIOLUMINESCENT SAKURA SHRIMP SWARM (サクラエビ)
+  function createRiggedSakuraShrimps(shrimpTex, _profile) {
+    const pos = [], nrm = [], uvs = [], part = [], idx = [];
+    const appendGeo = (raw, uvFn, partFn) => {
+      const g = toNonIndexedClean(raw);
+      const gp = g.attributes.position, gn = g.attributes.normal, n = gp.count;
+      const base = pos.length / 3;
+      for (let i = 0; i < n; i++) {
+        const x = gp.getX(i), y = gp.getY(i), z = gp.getZ(i);
+        const [u, v] = uvFn(x, y, z);
+        const p4 = partFn(x, y, z);
+        pos.push(x, y, z); nrm.push(gn.getX(i), gn.getY(i), gn.getZ(i)); uvs.push(u, v);
+        part.push(p4[0], p4[1], p4[2], p4[3]);
+        idx.push(base + i);
+      }
+    };
+
+    // 1) Internal ruby-pink glowing hepatopancreas & photophore core (Part = 4) FIRST
+    const core = new THREE.SphereGeometry(0.032, 10, 8);
+    core.scale(0.85, 0.92, 2.2);
+    core.translate(0, 0.01, 0.06);
+    appendGeo(core, () => [0.64, 0.50], () => [4, 0, 0, 0]);
+
+    // 2) Twin long sweeping crimson antennae (Part = 1 / 2)
+    for (let s = 0; s < 2; s++) {
+      const sgn = s === 0 ? 1 : -1;
+      const aRings = [];
+      for (let k = 0; k <= 10; k++) {
+        const f = k / 10;
+        const az = 0.22 - f * 0.62;
+        const ay = 0.02 + Math.sin(f * Math.PI * 0.85) * 0.14;
+        const ax = sgn * (0.014 + f * 0.065);
+        aRings.push({ cx: ax, cy: ay, cz: az, rx: 0.0028 * (1 - f * 0.7), ry: 0.0028 * (1 - f * 0.7) });
+      }
+      appendGeo(buildLoftedTube(aRings, 5, false, true), (_x, _y, z) => [
+        clamp(0.45 + z * 0.65, 0.14, 0.84), 0.76,
+      ], (_x, _y, z) => [sgn > 0 ? 1 : 2, clamp((0.22 - z) / 0.62, 0, 1), sgn, 0]);
+    }
+
+    // 3) 5 pairs of rhythmic swimming pleopods (Part = 3)
+    for (let p = 0; p < 5; p++) {
+      const pz = 0.0 - p * 0.045;
+      for (const sgn of [-1, 1]) {
+        const pg = new THREE.PlaneGeometry(0.016, 0.065, 1, 2);
+        pg.translate(sgn * 0.018, -0.042, pz);
+        appendGeo(pg, () => [0.36 + (4 - p) * 0.04, 0.28], () => [3, p * 0.85, sgn, 0]);
+      }
+    }
+
+    // 4) Tail uropod fan (Part = 0.5)
+    const fan = new THREE.PlaneGeometry(0.11, 0.12, 3, 2);
+    fan.rotateX(Math.PI / 2);
+    fan.translate(0, -0.01, -0.32);
+    appendGeo(fan, (x, _y, z) => [clamp(0.06 + (z + 0.38) * 0.85, 0.03, 0.18), clamp(0.42 + x * 1.4, 0.28, 0.56)], () => [0.5, 0, 0, 1]);
+
+    // 5) Outer translucent glass carapace + 6 arched abdominal segments (Part = 0) LAST
+    const bRings = [];
+    for (let i = 0; i <= 16; i++) {
+      const f = i / 16; // 0 tail(-0.27) -> 1 rostrum(+0.24)
+      const z = lerp(-0.27, 0.24, f);
+      const arch = Math.sin(f * Math.PI) * 0.028;
+      const r = 0.044 * Math.sin(Math.pow(clamp(f, 0.04, 0.96), 0.65) * Math.PI);
+      bRings.push({ cx: 0, cy: arch, cz: z, rx: Math.max(0.005, r * 0.82), ry: Math.max(0.005, r * 1.05) });
+    }
+    appendGeo(buildLoftedTube(bRings, 12, true, true), (_x, y, z) => [
+      clamp(0.14 + (z + 0.27) / 0.51 * 0.78, 0.12, 0.94),
+      clamp(0.46 + y * 1.6, 0.30, 0.64),
+    ], (_x, _y, z) => [0, clamp((0.24 - z) / 0.51, 0, 1), 0, 0]);
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setAttribute('aPart', new THREE.Float32BufferAttribute(part, 4));
+    geo.setIndex(idx);
+
+    const N = 140;
+    const instDataArr = new Float32Array(N * 4);
+    const instDataAttr = new THREE.InstancedBufferAttribute(instDataArr, 4);
+    geo.setAttribute('aInstData', instDataAttr);
+
+    const mat = new THREE.ShaderMaterial({
+      side: THREE.DoubleSide, fog: false, transparent: true, depthWrite: false,
+      uniforms: { uTime: T, uMap: { value: shrimpTex }, uSun: { value: SUN_DIR }, uSurf: { value: SURF } },
+      vertexShader: `attribute vec4 aPart; attribute vec4 aInstData;
+        uniform float uTime;
+        varying vec2 vUv; varying vec3 vN; varying vec3 vWorld; varying vec4 vPart; varying float vSeed;
+        void main(){
+          vUv = uv; vPart = aPart; vSeed = aInstData.y;
+          vec3 p = position; vec3 nLocal = normal;
+          float ph = aInstData.x;
+          float amp = aInstData.z;
+          // 尾扇の推進弾き + 腹部スナップ
+          if (aPart.x < 0.75) {
+            float tail01 = aPart.y;
+            float flick = sin(ph - tail01 * 2.8) * 0.048 * tail01 * amp;
+            p.y += flick;
+            p.x += cos(ph * 0.7 + aInstData.y * 6.0) * 0.012 * tail01;
+          } else if (aPart.x < 2.5) {
+            // 紅触角の流麗な水流なびき
+            float tip01 = aPart.y;
+            p.x += sin(ph * 0.55 - tip01 * 3.5) * 0.052 * tip01;
+            p.y += cos(ph * 0.48 - tip01 * 3.0) * 0.036 * tip01;
+          } else if (aPart.x < 3.5) {
+            // 遊泳肢プレオポッドのメタクロナル波
+            float sw = sin(ph * 1.45 - aPart.y) * 0.032;
+            p.z += sw * smoothstep(-0.01, -0.07, p.y);
+          }
+          vec4 wp = modelMatrix * instanceMatrix * vec4(p, 1.0);
+          vWorld = wp.xyz;
+          vN = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * nLocal);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }`,
+      fragmentShader: `uniform sampler2D uMap; uniform vec3 uSun; uniform float uTime;
+        varying vec2 vUv; varying vec3 vN; varying vec3 vWorld; varying vec4 vPart; varying float vSeed;
+        ${ABSORB_GLSL}
+        void main(){
+          vec4 texel = texture2D(uMap, vUv);
+          vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n;
+          vec3 V = normalize(cameraPosition - vWorld);
+          float rim = pow(1.0 - clamp(dot(n, V), 0.0, 1.0), 2.1);
+          vec3 lit; float alpha;
+          if (vPart.x > 3.5) {
+            // 体内桜色肝膵臓＆青白発光点
+            float bio = 0.75 + 0.35 * sin(uTime * 3.2 + vSeed * 25.0);
+            lit = vec3(1.05, 0.34, 0.52) * bio + vec3(0.28, 0.76, 1.05) * 0.32 * bio;
+            alpha = 0.88;
+          } else if (vPart.x > 0.75 && vPart.x < 2.5) {
+            lit = vec3(0.96, 0.24, 0.34) * (0.72 + 0.35 * rim);
+            alpha = 0.84;
+          } else {
+            lit = mix(texel.rgb, vec3(1.0, 0.56, 0.72), rim * 0.45) * 0.92;
+            lit += vec3(0.32, 0.68, 1.0) * rim * 0.48;
+            alpha = clamp(0.28 + rim * 0.52 + texel.a * 0.42, 0.20, 0.90);
+          }
+          lit = ${scatterFn}(lit, vWorld, cameraPosition, uSun);
+          gl_FragColor = vec4(lit, alpha);
+        }`
+    });
+
+    const mesh = new THREE.InstancedMesh(geo, mat, N);
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+
+    const shrimps = Array.from({ length: N }, (_, i) => {
+      const isHero = i < 24;
+      const rad = isHero ? R(1.2, 4.6) : R(3.5, 11.5);
+      const ang = R(0, 6.283);
+      return {
+        cx: isHero ? -2.2 : -1.0,
+        cz: isHero ? 2.5 : 1.0,
+        rad, ang, speed: R(0.14, 0.28),
+        baseY: isHero ? R(14.5, 18.5) : R(12.2, 20.4),
+        yWaveAmp: R(0.45, 1.35), yFreq: R(0.18, 0.42),
+        seed: rand(), ph: R(0, 6.28), scale: isHero ? R(0.48, 0.68) : R(0.38, 0.62),
+        livePos: new THREE.Vector3(),
+      };
+    });
+
+    const dm = new THREE.Object3D(), tmpP = new THREE.Vector3(), tmpN = new THREE.Vector3(), lookT = new THREE.Vector3();
+    let prevT = -1;
+    function update(t) {
+      const dt = prevT < 0 ? 0.016 : Math.min(Math.max(t - prevT, 0), 0.1);
+      prevT = t;
+      shrimps.forEach((sh, i) => {
+        const a0 = sh.ang + t * sh.speed * 0.24;
+        const a1 = a0 + 0.06;
+        const y0 = sh.baseY + Math.sin(t * sh.yFreq + sh.seed * 6.28) * sh.yWaveAmp;
+        const y1 = sh.baseY + Math.sin((t + 0.15) * sh.yFreq + sh.seed * 6.28) * sh.yWaveAmp;
+        tmpP.set(sh.cx + Math.cos(a0) * sh.rad, y0, sh.cz + Math.sin(a0) * sh.rad);
+        tmpN.set(sh.cx + Math.cos(a1) * sh.rad, y1, sh.cz + Math.sin(a1) * sh.rad);
+        sh.ph += dt * (7.2 + Math.sin(t * 0.8 + sh.seed * 12.0) * 2.2);
+
+        dm.position.copy(tmpP);
+        dm.lookAt(lookT.copy(tmpN));
+        dm.scale.setScalar(sh.scale);
+        dm.updateMatrix();
+        mesh.setMatrixAt(i, dm.matrix);
+        sh.livePos.copy(tmpP);
+
+        instDataArr[i * 4] = sh.ph;
+        instDataArr[i * 4 + 1] = sh.seed;
+        instDataArr[i * 4 + 2] = 0.85 + 0.35 * Math.sin(t * 1.4 + sh.seed * 9.0);
+        instDataArr[i * 4 + 3] = 0;
+      });
+      instDataAttr.needsUpdate = true;
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+    update(0);
+    return { update, getAnchorPos(out) { return out.copy(shrimps[0].livePos); } };
+  }
+
+  // ================================================================ RIG 11 (Vol.04): 25-BONE SKINNED FLAPJACK OCTOPUS (メンダコ)
+  function createRiggedFlapjackOctopuses(mendakoTex, _profile, rayHeight, surfaceAt, seepRocks) {
+    // 25 Bones: B0 Dome Head, B1..B2 L-EarFin, B3..B4 R-EarFin, B5..B20 8 Arm+Web Skirt (2 bones each)
+    const parts = [];
+    const dome = new THREE.SphereGeometry(0.14, 18, 12);
+    dome.scale(1.04, 0.78, 1.08);
+    dome.translate(0, 0.085, 0);
+    parts.push(prepSkinnedGeo(dome, () => [0, 1.0], null, (x, y, z) => [
+      clamp(0.50 + z * 1.4, 0.32, 0.72), clamp(0.66 + y * 1.2 + x * 0.4, 0.46, 0.90),
+    ]));
+    for (const sgn of [-1, 1]) {
+      const eye = new THREE.SphereGeometry(0.025, 10, 8);
+      eye.translate(sgn * 0.072, 0.098, 0.092);
+      parts.push(prepSkinnedGeo(eye, () => [0, 1.0], (_x, _y, _z, _u, _v, c) => c.setHex(0x0c0b0e), () => [0.58, 0.72]));
+    }
+    // Paired Ear-Like Lateral Fins (B1..2 Left, B3..4 Right)
+    for (let s = 0; s < 2; s++) {
+      const sgn = s === 0 ? 1 : -1;
+      const b0 = s === 0 ? 1 : 3;
+      const fg = new THREE.BoxGeometry(0.12, 0.016, 0.075, 6, 1, 3);
+      const fp = fg.attributes.position;
+      for (let i = 0; i < fp.count; i++) {
+        const lx = fp.getX(i), y0 = fp.getY(i), z0 = fp.getZ(i);
+        const f = sgn > 0 ? clamp((lx + 0.06) / 0.12, 0, 1) : clamp((0.06 - lx) / 0.12, 0, 1);
+        const chord = Math.sin(clamp(0.18 + f * 0.80, 0, 1) * Math.PI);
+        fp.setXYZ(i, sgn * (0.105 + f * 0.12), 0.125 + y0 * (1 - f * 0.4), -0.02 + z0 * chord);
+      }
+      fg.computeVertexNormals();
+      parts.push(prepSkinnedGeo(fg, x => {
+        const f = clamp((Math.abs(x) - 0.105) / 0.12, 0, 1);
+        const w = s01(0.25, 0.85, f);
+        return [b0, 1 - w, b0 + 1, w];
+      }, null, (x, _y, z) => [clamp(0.40 + z * 1.4, 0.28, 0.56), clamp(0.76 + Math.abs(x) * 0.4, 0.72, 0.90)]));
+    }
+
+    // Continuous 8-Arm Umbrella Skirt (B5..B20)
+    const nRad = 32, nRing = 10;
+    const skPos = [], skUv = [], skIdx = [];
+    for (let ir = 0; ir <= nRing; ir++) {
+      const fr = ir / nRing;
+      for (let ia = 0; ia <= nRad; ia++) {
+        const th = (ia / nRad) * Math.PI * 2;
+        const lobe = 0.036 * Math.max(0, Math.cos(th * 4.0)) * Math.pow(fr, 1.5);
+        const rad = lerp(0.10, 0.30, fr) + lobe;
+        const y = lerp(0.055, -0.032, Math.pow(fr, 0.85)) + Math.sin(fr * Math.PI) * 0.014;
+        skPos.push(Math.sin(th) * rad, y, Math.cos(th) * rad);
+        skUv.push(clamp(0.50 + Math.cos(th) * fr * 0.42, 0.06, 0.94), clamp(0.32 - fr * 0.20, 0.08, 0.55));
+      }
+    }
+    const st = nRad + 1;
+    for (let ir = 0; ir < nRing; ir++) {
+      for (let ia = 0; ia < nRad; ia++) {
+        const a = ir * st + ia, b = a + 1, c = a + st, d = c + 1;
+        skIdx.push(a, c, b, b, c, d);
+      }
+    }
+    const skGeo = new THREE.BufferGeometry();
+    skGeo.setAttribute('position', new THREE.Float32BufferAttribute(skPos, 3));
+    skGeo.setAttribute('uv', new THREE.Float32BufferAttribute(skUv, 2));
+    skGeo.setIndex(skIdx);
+    skGeo.computeVertexNormals();
+    parts.push(prepSkinnedGeo(skGeo, (x, _y, z) => {
+      const r = Math.hypot(x, z);
+      const fr = clamp((r - 0.10) / 0.22, 0, 1);
+      if (fr < 0.08) return [0, 1.0];
+      let ang = Math.atan2(x, z); if (ang < 0) ang += Math.PI * 2;
+      const armF = (ang / (Math.PI * 2)) * 8.0;
+      const a0 = Math.floor(armF) % 8, a1 = (a0 + 1) % 8;
+      const blendA = armF - Math.floor(armF);
+      const b0 = 5 + a0 * 2 + (fr > 0.52 ? 1 : 0);
+      const b1 = 5 + a1 * 2 + (fr > 0.52 ? 1 : 0);
+      return [b0, 1 - blendA, b1, blendA];
+    }));
+
+    const menGeo = mergeGeometries(parts);
+    const menMat = makeSkinnedUnderwaterMat({
+      key: 'sur_mendako_skinned', map: mendakoTex, roughness: 0.32, metalness: 0.02, envMapIntensity: 0.46,
+      side: THREE.DoubleSide, rimCol: [1.0, 0.56, 0.40], rimStrength: 0.30,
+    });
+
+    function buildMenRig() {
+      const bones = [];
+      const b0 = new THREE.Bone(); bones.push(b0); // 0 Dome
+      const b1 = new THREE.Bone(); b1.position.set(0.105, 0.125, -0.02); b0.add(b1); bones.push(b1);
+      const b2 = new THREE.Bone(); b2.position.set(0.06, 0, 0); b1.add(b2); bones.push(b2);
+      const b3 = new THREE.Bone(); b3.position.set(-0.105, 0.125, -0.02); b0.add(b3); bones.push(b3);
+      const b4 = new THREE.Bone(); b4.position.set(-0.06, 0, 0); b3.add(b4); bones.push(b4);
+      for (let a = 0; a < 8; a++) {
+        const th = (a / 8) * Math.PI * 2;
+        const ba = new THREE.Bone(); ba.position.set(Math.sin(th) * 0.11, 0.03, Math.cos(th) * 0.11);
+        b0.add(ba); bones.push(ba);
+        const bt = new THREE.Bone(); bt.position.set(Math.sin(th) * 0.10, -0.03, Math.cos(th) * 0.10);
+        ba.add(bt); bones.push(bt);
+      }
+      const mesh = new THREE.SkinnedMesh(menGeo, menMat);
+      mesh.frustumCulled = false; mesh.add(b0); mesh.updateMatrixWorld(true);
+      mesh.bind(new THREE.Skeleton(bones));
+      scene.add(mesh);
+      return { mesh, bones };
+    }
+
+    const rPos = new THREE.Vector3(), rNrm = new THREE.Vector3();
+    const mendakos = Array.from({ length: 5 }, (_, i) => {
+      sampleRockSurface(12.4 + R(-2.8, 2.8), -1.8 + R(-3.2, 3.2), 3.6, 0.02, 0.62, rayHeight, surfaceAt, seepRocks, rPos, rNrm);
+      const pA = rPos.clone();
+      sampleRockSurface(12.4 + R(-2.8, 2.8), -1.8 + R(-3.2, 3.2), 3.6, 0.02, 0.62, rayHeight, surfaceAt, seepRocks, rPos, rNrm);
+      const pB = rPos.clone();
+      return {
+        pA, pB, yawA: R(0, 6.28), yawB: R(0, 6.28),
+        scale: i === 0 ? 1.32 : R(0.95, 1.35),
+        cycLen: R(14.0, 20.0), cycOff: i === 0 ? 0.56 : rand(),
+        livePos: pA.clone(), rig: buildMenRig(),
+      };
+    });
+
+    function update(t) {
+      mendakos.forEach((md, i) => {
+        const u = (t / md.cycLen + md.cycOff) % 1.0;
+        let px, py, pz, ry, bellPulse = 0, earAmp = 0.25;
+        if (u < 0.42 || (u >= 0.54 && u < 0.92)) {
+          const isA = u < 0.42;
+          const p = isA ? md.pA : md.pB;
+          px = p.x; py = p.y + 0.04 * md.scale; pz = p.z;
+          ry = (isA ? md.yawA : md.yawB) + Math.sin(t * 0.35 + i) * 0.18;
+          earAmp = 0.28;
+        } else {
+          const isGo = u < 0.54;
+          const pS = isGo ? md.pA : md.pB, pE = isGo ? md.pB : md.pA;
+          const h = (u - (isGo ? 0.42 : 0.92)) / (isGo ? 0.12 : 0.08);
+          const ease = s01(0, 1, h);
+          px = lerp(pS.x, pE.x, ease);
+          pz = lerp(pS.z, pE.z, ease);
+          py = lerp(pS.y, pE.y, ease) + 0.04 * md.scale + Math.sin(ease * Math.PI) * 1.15;
+          ry = Math.atan2(pE.x - pS.x, pE.z - pS.z);
+          bellPulse = Math.sin(h * Math.PI * 5.0);
+          earAmp = 0.72;
+        }
+        const { mesh, bones } = md.rig;
+        mesh.position.set(px, py, pz);
+        mesh.rotation.set(bellPulse * 0.06, ry, 0);
+        mesh.scale.setScalar(md.scale);
+        md.livePos.copy(mesh.position);
+
+        const earFlap = Math.sin(t * 4.2 + i * 1.7) * earAmp;
+        bones[1].rotation.z = earFlap; bones[2].rotation.z = earFlap * 0.55;
+        bones[3].rotation.z = -earFlap; bones[4].rotation.z = -earFlap * 0.55;
+
+        for (let a = 0; a < 8; a++) {
+          const th = (a / 8) * Math.PI * 2;
+          const curl = bellPulse * 0.32 + Math.sin(t * 1.6 + a * 0.5 + i) * 0.05;
+          bones[5 + a * 2].rotation.set(Math.cos(th) * curl, 0, -Math.sin(th) * curl);
+          bones[6 + a * 2].rotation.set(Math.cos(th) * curl * 0.7, 0, -Math.sin(th) * curl * 0.7);
+        }
+      });
+    }
+    update(0);
+    return { update, getAnchorPos(out) { return out.copy(mendakos[0].livePos); } };
+  }
+
+  // ================================================================ RIG 12 (Vol.04): INSTANCED 3D GIANT ISOPOD (オオグソクムシ)
+  function createRiggedGiantIsopods(isoTex, _profile, rayHeight, surfaceAt, seepRocks) {
+    // 1. Head shield + 7 articulated tergite plates + scalloped pleotelson + 2 antennae + 14 metachronal legs
+    const mkPlate = (zLen, wScale, u0, u1) => {
+      const g = new THREE.CylinderGeometry(0.11 * wScale, 0.11 * wScale, zLen, 12, 1, false, -Math.PI * 0.5, Math.PI);
+      g.rotateZ(Math.PI / 2);
+      g.rotateY(Math.PI / 2);
+      g.scale(1.0, 0.45, 1.0);
+      return prepRigidGeo(g, null, (x, _y, z) => [
+        clamp(lerp(u0, u1, (z + zLen * 0.5) / zLen), 0.04, 0.80),
+        clamp(0.50 + x * 2.2, 0.22, 0.78),
+      ]);
+    };
+    const headGeo = mkPlate(0.075, 0.88, 0.66, 0.78);
+    const tergiteGeo = mkPlate(0.058, 1.0, 0.32, 0.65);
+    const telsonGeo = mkPlate(0.11, 0.94, 0.05, 0.28);
+    const antGeo = (() => {
+      const g = new THREE.CylinderGeometry(0.0018, 0.0038, 0.16, 5);
+      g.rotateX(Math.PI / 2); g.translate(0, 0, 0.08);
+      return prepRigidGeo(g, (_x, _y, _z, _u, _v, c) => c.setHex(0xd6cfc8), () => [0.82, 0.62]);
+    })();
+    const legGeo = (() => {
+      const g = new THREE.CylinderGeometry(0.004, 0.007, 0.078, 5);
+      g.rotateZ(Math.PI * 0.38); g.translate(0.024, -0.018, 0);
+      return prepRigidGeo(g, (_x, _y, _z, _u, _v, c) => c.setHex(0xd8cfc2), () => [0.46, 0.24]);
+    })();
+
+    const isoMat = makeSkinnedUnderwaterMat({
+      key: 'sur_isopod_3d', map: isoTex, roughness: 0.42, metalness: 0.05, envMapIntensity: 0.44,
+      rimCol: [0.64, 0.78, 0.95], rimStrength: 0.20,
+    });
+
+    const N = 10;
+    const headIM = new THREE.InstancedMesh(headGeo, isoMat, N);
+    const tergiteIM = new THREE.InstancedMesh(tergiteGeo, isoMat, N * 7);
+    const telsonIM = new THREE.InstancedMesh(telsonGeo, isoMat, N);
+    const antIM = new THREE.InstancedMesh(antGeo, isoMat, N * 2);
+    const legIM = new THREE.InstancedMesh(legGeo, isoMat, N * 14);
+    const allIM = [headIM, tergiteIM, telsonIM, antIM, legIM];
+    allIM.forEach(im => { im.frustumCulled = false; });
+    scene.add(...allIM);
+
+    const rPos = new THREE.Vector3(), rNrm = new THREE.Vector3();
+    const isopods = Array.from({ length: N }, (_, i) => {
+      sampleRockSurface(12.2 + R(-3.6, 3.6), -1.8 + R(-4.2, 4.2), 4.5, 0.01, 0.62, rayHeight, surfaceAt, seepRocks, rPos, rNrm);
+      return {
+        cx: rPos.x, cz: rPos.z, rad: R(0.65, 1.55),
+        ang: R(0, 6.283), speed: R(0.16, 0.28),
+        scale: i === 0 ? 1.45 : R(1.05, 1.45),
+        phase: rand() * 6.28, livePos: rPos.clone(),
+        ants: [new THREE.Object3D(), new THREE.Object3D()],
+        tergites: Array.from({ length: 7 }, () => new THREE.Object3D()),
+        legs: Array.from({ length: 14 }, () => new THREE.Object3D()),
+        head: new THREE.Object3D(), telson: new THREE.Object3D(),
+        root: new THREE.Group(),
+      };
+    });
+    isopods.forEach(iso => {
+      iso.root.scale.setScalar(iso.scale);
+      iso.root.add(iso.head, iso.telson, ...iso.ants, ...iso.tergites, ...iso.legs);
+    });
+
+    const up = new THREE.Vector3(0, 1, 0), iq = new THREE.Quaternion(), yq = new THREE.Quaternion(), dm = new THREE.Vector3();
+    function update(t) {
+      isopods.forEach((iso, idx) => {
+        const cyc = (t * 0.08 + iso.phase * 0.1) % 1.0;
+        const moving = cyc < 0.72;
+        const moveScale = moving ? 1.0 : 0.08;
+        const a0 = iso.ang + t * iso.speed * 0.35;
+        const px = iso.cx + Math.cos(a0) * iso.rad;
+        const pz = iso.cz + Math.sin(a0) * iso.rad;
+        const nx = iso.cx + Math.cos(a0 + 0.08) * iso.rad;
+        const nz = iso.cz + Math.sin(a0 + 0.08) * iso.rad;
+        surfaceAt(px, pz, rPos, rNrm);
+        iso.root.position.copy(rPos).addScaledVector(rNrm, 0.036 * iso.scale);
+        dm.set(nx - px, 0, nz - pz).normalize();
+        iq.setFromUnitVectors(up, rNrm);
+        yq.setFromAxisAngle(up, Math.atan2(dm.x, dm.z));
+        iso.root.quaternion.copy(iq).multiply(yq);
+        iso.livePos.copy(iso.root.position);
+
+        const bodyFlex = Math.sin(t * 2.2 + iso.phase) * 0.06;
+        iso.head.position.set(0, 0.004, 0.21);
+        iso.head.rotation.set(0.08, bodyFlex * 0.6, 0);
+        iso.ants.forEach((an, ai) => {
+          const sgn = ai === 0 ? -1 : 1;
+          an.position.set(sgn * 0.032, 0.014, 0.23);
+          an.rotation.set(0.08 + Math.sin(t * 3.8 + iso.phase + ai) * 0.14, sgn * (0.35 + Math.cos(t * 2.8 + iso.phase + ai) * 0.22), 0);
+        });
+        iso.tergites.forEach((tg, ti) => {
+          tg.position.set(Math.sin(bodyFlex * ti * 0.3) * 0.008, 0.008 - Math.abs(ti - 3) * 0.001, 0.14 - ti * 0.050);
+          tg.rotation.set(0, bodyFlex * (ti - 3) * 0.22, 0);
+        });
+        iso.telson.position.set(0, 0.002, -0.22);
+        iso.telson.rotation.set(-0.08, -bodyFlex * 0.5, 0);
+
+        for (let p = 0; p < 7; p++) {
+          for (let s = 0; s < 2; s++) {
+            const sgn = s === 0 ? 1 : -1;
+            const li = p * 2 + s;
+            const lg = iso.legs[li];
+            const mPh = t * 7.5 * moveScale + iso.phase - p * 0.68 + s * Math.PI * 0.5;
+            lg.position.set(sgn * 0.085, 0.002, 0.14 - p * 0.050);
+            lg.rotation.set(Math.sin(mPh) * 0.34 * moveScale, sgn < 0 ? Math.PI : 0, Math.max(0, Math.cos(mPh)) * 0.22 * moveScale);
+          }
+        }
+
+        iso.root.updateMatrixWorld(true);
+        headIM.setMatrixAt(idx, iso.head.matrixWorld);
+        telsonIM.setMatrixAt(idx, iso.telson.matrixWorld);
+        iso.ants.forEach((an, ai) => antIM.setMatrixAt(idx * 2 + ai, an.matrixWorld));
+        iso.tergites.forEach((tg, ti) => tergiteIM.setMatrixAt(idx * 7 + ti, tg.matrixWorld));
+        iso.legs.forEach((lg, li) => legIM.setMatrixAt(idx * 14 + li, lg.matrixWorld));
+      });
+      allIM.forEach(im => { im.instanceMatrix.needsUpdate = true; });
+    }
+    update(0);
+    return { update, getAnchorPos(out) { return out.copy(isopods[0].livePos); } };
+  }
+
+  // ================================================================ RIG 13 (Vol.05): 11-BONE SKINNED BOTTLENOSE DOLPHIN (ミナミバンドウイルカ)
+  function createRiggedBottlenoseDolphins(dolphinTex, _profile) {
+    // 11 Bones: B0 Thorax Core, B1..B4 Tail Spine+Peduncle, B5 Head/Rostrum, B6 Dorsal Fin, B7 L-Flipper, B8 R-Flipper, B9..B10 Flukes
+    const parts = [];
+    const bRings = [];
+    for (let i = 0; i <= 24; i++) {
+      const f = i / 24; // 0 tail(-0.52) -> 1 rostrum(+0.54)
+      const z = lerp(-0.52, 0.54, f);
+      let r = 0.01;
+      if (f < 0.78) {
+        r = 0.115 * Math.sin(Math.pow(clamp(f / 0.80, 0.02, 0.99), 0.72) * Math.PI * 0.96);
+      } else if (f < 0.89) {
+        // melon forehead
+        r = lerp(0.088, 0.044, s01(0.78, 0.89, f));
+      } else {
+        // slender beak rostrum
+        r = lerp(0.032, 0.012, s01(0.89, 1.0, f));
+      }
+      bRings.push({ cx: 0, cy: f > 0.89 ? -0.014 : 0, cz: z, rx: Math.max(0.008, r * 0.92), ry: Math.max(0.008, r * 1.04) });
+    }
+    const skinBody = (_x, _y, z) => {
+      if (z >= 0.24) { const w = s01(0.24, 0.34, z); return [0, 1 - w, 5, w]; }
+      if (z >= 0.02) return [0, 1.0];
+      const f = clamp((0.02 - z) / 0.54, 0, 1) * 3.0;
+      const k = Math.min(2, Math.floor(f)), w = s01(0, 1, f - k);
+      return [1 + k, 1 - w, 2 + k, w];
+    };
+    parts.push(prepSkinnedGeo(buildLoftedTube(bRings, 16, true, true), skinBody, null, (_x, y, z) => [
+      clamp((z + 0.52) / 1.06 * 0.92 + 0.04, 0.04, 0.96),
+      clamp(0.46 + y * 2.2, 0.28, 0.66),
+    ]));
+
+    // Falcate Dorsal Fin (B6)
+    const dFin = new THREE.BoxGeometry(0.014, 0.16, 0.14, 1, 5, 4);
+    const dfp = dFin.attributes.position;
+    for (let i = 0; i < dfp.count; i++) {
+      const x0 = dfp.getX(i), y0 = dfp.getY(i), z0 = dfp.getZ(i);
+      const fy = (y0 + 0.08) / 0.16;
+      dfp.setXYZ(i, x0 * (1 - fy * 0.6), 0.095 + fy * 0.16, 0.02 + z0 * (1 - fy * 0.55) - fy * 0.07);
+    }
+    dFin.computeVertexNormals();
+    parts.push(prepSkinnedGeo(dFin, () => [6, 1.0], null, (_x, y, z) => [clamp(0.46 + z * 0.6, 0.38, 0.54), clamp(0.68 + y * 0.85, 0.68, 0.92)]));
+
+    // Paired Pectoral Flippers (B7 L, B8 R)
+    for (let s = 0; s < 2; s++) {
+      const sgn = s === 0 ? 1 : -1;
+      const fg = new THREE.BoxGeometry(0.20, 0.014, 0.085, 6, 1, 3);
+      const fp = fg.attributes.position;
+      for (let i = 0; i < fp.count; i++) {
+        const lx = fp.getX(i), y0 = fp.getY(i), z0 = fp.getZ(i);
+        const f = sgn > 0 ? clamp((lx + 0.10) / 0.20, 0, 1) : clamp((0.10 - lx) / 0.20, 0, 1);
+        fp.setXYZ(i, sgn * (0.075 + f * 0.19), -0.04 - f * 0.06 + y0 * (1 - f * 0.4), 0.20 + z0 * (1 - f * 0.55) - f * 0.09);
+      }
+      fg.computeVertexNormals();
+      parts.push(prepSkinnedGeo(fg, () => [s === 0 ? 7 : 8, 1.0], null, () => [0.64, 0.24]));
+    }
+
+    // Horizontal Tail Flukes (B9 L, B10 R)
+    for (let s = 0; s < 2; s++) {
+      const sgn = s === 0 ? 1 : -1;
+      const tg = new THREE.BoxGeometry(0.18, 0.012, 0.10, 6, 1, 3);
+      const tp = tg.attributes.position;
+      for (let i = 0; i < tp.count; i++) {
+        const lx = tp.getX(i), y0 = tp.getY(i), z0 = tp.getZ(i);
+        const f = sgn > 0 ? clamp((lx + 0.09) / 0.18, 0, 1) : clamp((0.09 - lx) / 0.18, 0, 1);
+        tp.setXYZ(i, sgn * (0.015 + f * 0.18), y0 * (1 - f * 0.5), -0.50 + z0 * (1 - f * 0.5) - f * 0.07);
+      }
+      tg.computeVertexNormals();
+      parts.push(prepSkinnedGeo(tg, () => [s === 0 ? 9 : 10, 1.0], null, () => [0.08, 0.45]));
+    }
+
+    const dolGeo = mergeGeometries(parts);
+    const dolMat = makeSkinnedUnderwaterMat({
+      key: 'oga_dolphin_skinned', map: dolphinTex, roughness: 0.22, metalness: 0.06, envMapIntensity: 0.72,
+      rimCol: [0.42, 0.78, 1.0], rimStrength: 0.28,
+    });
+
+    function buildDolphinRig() {
+      const bones = [];
+      const b0 = new THREE.Bone(); bones.push(b0); // 0 Thorax
+      for (let k = 1; k <= 4; k++) {
+        const b = new THREE.Bone(); b.position.set(0, 0, k === 1 ? 0.02 : -0.14);
+        (k === 1 ? b0 : bones[bones.length - 1]).add(b); bones.push(b);
+      } // 1..4 Tail Spine
+      const b5 = new THREE.Bone(); b5.position.set(0, 0, 0.26); b0.add(b5); bones.push(b5);
+      const b6 = new THREE.Bone(); b6.position.set(0, 0.095, 0.0); b0.add(b6); bones.push(b6);
+      const b7 = new THREE.Bone(); b7.position.set(0.075, -0.04, 0.18); b0.add(b7); bones.push(b7);
+      const b8 = new THREE.Bone(); b8.position.set(-0.075, -0.04, 0.18); b0.add(b8); bones.push(b8);
+      const b9 = new THREE.Bone(); b9.position.set(0.015, 0, -0.10); bones[4].add(b9); bones.push(b9);
+      const b10 = new THREE.Bone(); b10.position.set(-0.015, 0, -0.10); bones[4].add(b10); bones.push(b10);
+      const mesh = new THREE.SkinnedMesh(dolGeo, dolMat);
+      mesh.frustumCulled = false; mesh.add(b0); mesh.updateMatrixWorld(true);
+      mesh.bind(new THREE.Skeleton(bones));
+      scene.add(mesh);
+      return { mesh, bones };
+    }
+
+    const dolphins = Array.from({ length: 4 }, (_, i) => ({
+      off: new THREE.Vector3((i - 1.5) * 1.4, (i % 2 === 0 ? 0.5 : -0.4), -i * 1.1),
+      scale: R(2.1, 2.55), phase: i * 1.3, rollPhase: R(0, 6.28),
+      dir: new THREE.Vector3(0, 0, 1), livePos: new THREE.Vector3(), rig: buildDolphinRig(),
+    }));
+    const path = (t, o) => o.set(8.5 + Math.sin(t * 0.085) * 8.5, 16.5 + Math.sin(t * 0.16) * 2.6, -2.0 + Math.cos(t * 0.075) * 11.5);
+    const p0 = new THREE.Vector3(), p1 = new THREE.Vector3(), dV = new THREE.Vector3(), lookT = new THREE.Vector3();
+
+    function update(t) {
+      dolphins.forEach((dl, i) => {
+        path(t, p0).add(dl.off); path(t + 0.14, p1).add(dl.off);
+        dV.subVectors(p1, p0);
+        if (dV.lengthSq() > 1e-8) dl.dir.lerp(dV.normalize(), 0.10).normalize();
+        const { mesh, bones } = dl.rig;
+        mesh.position.copy(p0);
+        mesh.lookAt(lookT.copy(p0).add(dl.dir));
+        mesh.rotateZ(Math.sin(t * 0.35 + dl.rollPhase) * 0.28);
+        mesh.scale.setScalar(dl.scale);
+        dl.livePos.copy(p0);
+
+        const ph = t * 6.8 + dl.phase;
+        bones[1].rotation.x = Math.sin(ph) * 0.12;
+        bones[2].rotation.x = Math.sin(ph - 0.6) * 0.18;
+        bones[3].rotation.x = Math.sin(ph - 1.2) * 0.24;
+        bones[4].rotation.x = Math.sin(ph - 1.8) * 0.30;
+        bones[5].rotation.set(Math.sin(ph + 0.4) * 0.08, Math.sin(t * 0.7 + i) * 0.14, 0);
+        bones[7].rotation.z = Math.sin(ph * 0.5) * 0.08;
+        bones[8].rotation.z = -Math.sin(ph * 0.5) * 0.08;
+      });
+    }
+    update(0);
+    return { update, getAnchorPos(out) { return out.copy(dolphins[0].livePos); } };
+  }
+
+  // ================================================================ RIG 14 (Vol.05): 12-BONE SKINNED HUMPBACK WHALE (ザトウクジラ親子)
+  function createRiggedHumpbackWhales(whaleTex, _profile) {
+    // 12 Bones: B0 Thorax, B1..B4 Tail Spine, B5 Head, B6..B8 L-Long Flipper, B9..B11 R-Long Flipper
+    const parts = [];
+    const wRings = [];
+    for (let i = 0; i <= 26; i++) {
+      const f = i / 26; // 0 tail(-0.56) -> 1 rostrum(+0.52)
+      const z = lerp(-0.56, 0.52, f);
+      const r = 0.145 * Math.sin(Math.pow(clamp(f, 0.02, 0.99), 0.68) * Math.PI * 0.96);
+      wRings.push({ cx: 0, cy: 0, cz: z, rx: Math.max(0.01, r * 0.96), ry: Math.max(0.01, r * 1.12) });
+    }
+    const skinWhale = (_x, _y, z) => {
+      if (z >= 0.22) { const w = s01(0.22, 0.32, z); return [0, 1 - w, 5, w]; }
+      if (z >= 0.0) return [0, 1.0];
+      const f = clamp(-z / 0.56, 0, 1) * 3.0;
+      const k = Math.min(2, Math.floor(f)), w = s01(0, 1, f - k);
+      return [1 + k, 1 - w, 2 + k, w];
+    };
+    parts.push(prepSkinnedGeo(buildLoftedTube(wRings, 18, true, true), skinWhale, null, (_x, y, z) => [
+      clamp((z + 0.56) / 1.08 * 0.92 + 0.04, 0.04, 0.96),
+      clamp(0.54 + y * 1.8, 0.34, 0.78),
+    ]));
+
+    // Iconic Long Scalloped Pectoral Flippers (3 bones each, white ventral underside)
+    const whiteUnder = new THREE.Color(0xedf4fa);
+    for (let s = 0; s < 2; s++) {
+      const sgn = s === 0 ? 1 : -1;
+      const b0 = s === 0 ? 6 : 9;
+      const fg = new THREE.BoxGeometry(0.46, 0.018, 0.095, 12, 1, 3);
+      const fp = fg.attributes.position;
+      for (let i = 0; i < fp.count; i++) {
+        const lx = fp.getX(i), y0 = fp.getY(i), z0 = fp.getZ(i);
+        const f = sgn > 0 ? clamp((lx + 0.23) / 0.46, 0, 1) : clamp((0.23 - lx) / 0.46, 0, 1);
+        const chord = Math.sin(clamp(0.18 + f * 0.80, 0, 1) * Math.PI);
+        fp.setXYZ(i, sgn * (0.11 + f * 0.45), -0.055 - f * 0.12 + y0 * (1 - f * 0.45), 0.16 + z0 * chord - f * 0.18);
+      }
+      fg.computeVertexNormals();
+      parts.push(prepSkinnedGeo(fg, x => {
+        const f = clamp((Math.abs(x) - 0.11) / 0.45, 0, 1) * 2.0;
+        const k = Math.min(1, Math.floor(f)), w = s01(0, 1, f - k);
+        return [b0 + k, 1 - w, b0 + k + 1, w];
+      }, (_x, y, _z, _u, _v, c) => (y < -0.10 ? c.copy(whiteUnder) : c.setHex(0xffffff)), () => [0.56, 0.25]));
+    }
+
+    // Broad Notched Tail Flukes (B4)
+    const flukes = new THREE.BoxGeometry(0.42, 0.016, 0.13, 10, 1, 3);
+    const flp = flukes.attributes.position;
+    for (let i = 0; i < flp.count; i++) {
+      const x0 = flp.getX(i), y0 = flp.getY(i), z0 = flp.getZ(i);
+      const ax = Math.abs(x0) / 0.21;
+      flp.setXYZ(i, x0, y0 * (1 - ax * 0.5), -0.54 + z0 * (1 - ax * 0.45) - ax * 0.06);
+    }
+    flukes.computeVertexNormals();
+    parts.push(prepSkinnedGeo(flukes, () => [4, 1.0], null, () => [0.09, 0.48]));
+
+    const whaleGeo = mergeGeometries(parts);
+    const whaleMat = makeSkinnedUnderwaterMat({
+      key: 'oga_whale_skinned', map: whaleTex, roughness: 0.34, metalness: 0.04, envMapIntensity: 0.58,
+      rimCol: [0.38, 0.72, 1.0], rimStrength: 0.24,
+    });
+
+    function buildWhaleRig() {
+      const bones = [];
+      const b0 = new THREE.Bone(); bones.push(b0);
+      for (let k = 1; k <= 4; k++) {
+        const b = new THREE.Bone(); b.position.set(0, 0, k === 1 ? 0.0 : -0.14);
+        (k === 1 ? b0 : bones[bones.length - 1]).add(b); bones.push(b);
+      }
+      const b5 = new THREE.Bone(); b5.position.set(0, 0, 0.24); b0.add(b5); bones.push(b5);
+      for (const sgn of [1, -1]) {
+        const bs = new THREE.Bone(); bs.position.set(sgn * 0.11, -0.055, 0.16); b0.add(bs); bones.push(bs);
+        const bm = new THREE.Bone(); bm.position.set(sgn * 0.15, -0.04, -0.06); bs.add(bm); bones.push(bm);
+        const bt = new THREE.Bone(); bt.position.set(sgn * 0.15, -0.04, -0.06); bm.add(bt); bones.push(bt);
+      }
+      const mesh = new THREE.SkinnedMesh(whaleGeo, whaleMat);
+      mesh.frustumCulled = false; mesh.add(b0); mesh.updateMatrixWorld(true);
+      mesh.bind(new THREE.Skeleton(bones));
+      scene.add(mesh);
+      return { mesh, bones };
+    }
+
+    const whales = [
+      { off: new THREE.Vector3(0, 0, 0), scale: 7.8, phase: 0.0, dir: new THREE.Vector3(0, 0, 1), livePos: new THREE.Vector3(), rig: buildWhaleRig() },
+      { off: new THREE.Vector3(2.8, -1.6, -2.4), scale: 4.1, phase: 1.2, dir: new THREE.Vector3(0, 0, 1), livePos: new THREE.Vector3(), rig: buildWhaleRig() },
+    ];
+    const path = (t, o) => o.set(22.0 + Math.sin(t * 0.028) * 7.5, 13.5 + Math.sin(t * 0.055) * 2.5, -4.0 + Math.cos(t * 0.024) * 16.0);
+    const p0 = new THREE.Vector3(), p1 = new THREE.Vector3(), dV = new THREE.Vector3(), lookT = new THREE.Vector3();
+
+    function update(t) {
+      whales.forEach((wh, i) => {
+        path(t, p0).add(wh.off); path(t + 0.25, p1).add(wh.off);
+        dV.subVectors(p1, p0);
+        if (dV.lengthSq() > 1e-8) wh.dir.lerp(dV.normalize(), 0.05).normalize();
+        const { mesh, bones } = wh.rig;
+        mesh.position.copy(p0);
+        mesh.lookAt(lookT.copy(p0).add(wh.dir));
+        mesh.scale.setScalar(wh.scale);
+        wh.livePos.copy(p0);
+
+        const ph = t * 1.45 + wh.phase;
+        for (let k = 1; k <= 4; k++) bones[k].rotation.x = Math.sin(ph - k * 0.55) * (0.06 + k * 0.032);
+        const flap = Math.sin(ph * 0.5) * 0.14;
+        bones[6].rotation.z = flap; bones[7].rotation.z = flap * 0.6; bones[8].rotation.z = flap * 0.4;
+        bones[9].rotation.z = -flap; bones[10].rotation.z = -flap * 0.6; bones[11].rotation.z = -flap * 0.4;
+      });
+    }
+    update(0);
+    return { update, getAnchorPos(out) { return out.copy(whales[0].livePos); } };
+  }
+
+  // ================================================================ RIG 15 (Vol.05): 19-BONE SKINNED BLOTCHED FANTAIL RAY (マダラエイ)
+  function createRiggedFantailRays(rayTex, _profile, rayHeight, _surfaceAt) {
+    // 19 Bones: B0 Center, B1..B4 L-Wing Rim, B5..B8 R-Wing Rim, B9..B12 Tail, B13..B18 Inner Disc
+    const parts = [];
+    const dg = new THREE.CylinderGeometry(0.46, 0.46, 0.048, 28, 1);
+    const dp = dg.attributes.position;
+    for (let i = 0; i < dp.count; i++) {
+      let x = dp.getX(i), y = dp.getY(i), z = dp.getZ(i);
+      const r = Math.hypot(x, z) / 0.46;
+      const dome = Math.sqrt(Math.max(0.05, 1.0 - r * r * 0.88));
+      z *= 1.08;
+      y = y > 0 ? y * dome * 1.4 : y * 0.45;
+      dp.setXYZ(i, x, y, z);
+    }
+    dg.computeVertexNormals();
+    const whiteBelly = new THREE.Color(0xf2efe8);
+    parts.push(prepSkinnedGeo(dg, x => {
+      const ax = Math.abs(x);
+      if (ax < 0.12) return [0, 1.0];
+      const base = x > 0 ? 1 : 5;
+      const seg = clamp((ax - 0.12) / 0.34, 0, 1) * 3.0;
+      const k = Math.min(2, Math.floor(seg)), w = s01(0, 1, seg - k);
+      return [base + k, 1 - w, base + k + 1, w];
+    }, (_x, y, _z, _u, _v, c) => (y < -0.002 ? c.copy(whiteBelly) : c.setHex(0xffffff)), (x, _y, z) => [
+      clamp(0.68 + z * 0.62, 0.42, 0.96), clamp(0.50 + (x / 0.92) * 0.92, 0.04, 0.96),
+    ]));
+
+    // Thick whip-tail (B9..B12)
+    const tRings = [];
+    for (let i = 0; i <= 12; i++) {
+      const f = i / 12;
+      const r = lerp(0.036, 0.006, Math.pow(f, 0.72));
+      tRings.push({ cx: 0, cy: 0, cz: lerp(-0.36, -1.02, f), rx: r, ry: r });
+    }
+    parts.push(prepSkinnedGeo(buildLoftedTube(tRings, 8, false, true), (_x, _y, z) => {
+      const f = clamp((-0.36 - z) / 0.66, 0, 1) * 3.0;
+      const k = Math.min(2, Math.floor(f)), w = s01(0, 1, f - k);
+      return [9 + k, 1 - w, 10 + k, w];
+    }, (_x, _y, _z, _u, _v, c) => c.setHex(0x282624), () => [0.22, 0.50]));
+
+    const rayGeo = mergeGeometries(parts);
+    const rayMat = makeSkinnedUnderwaterMat({
+      key: 'oga_fantail_ray_skinned', map: rayTex, roughness: 0.36, metalness: 0.04, envMapIntensity: 0.54,
+      rimCol: [0.46, 0.78, 1.0], rimStrength: 0.22,
+    });
+
+    function buildFantailRig() {
+      const bones = [];
+      const b0 = new THREE.Bone(); bones.push(b0);
+      for (const sgn of [1, -1]) {
+        let p = b0;
+        for (let k = 0; k < 4; k++) {
+          const b = new THREE.Bone(); b.position.set(k === 0 ? sgn * 0.12 : sgn * 0.085, 0, 0);
+          p.add(b); bones.push(b); p = b;
+        }
+      }
+      let tp = b0;
+      for (let k = 0; k < 4; k++) {
+        const b = new THREE.Bone(); b.position.set(0, 0, k === 0 ? -0.36 : -0.165);
+        tp.add(b); bones.push(b); tp = b;
+      }
+      const mesh = new THREE.SkinnedMesh(rayGeo, rayMat);
+      mesh.frustumCulled = false; mesh.add(b0); mesh.updateMatrixWorld(true);
+      mesh.bind(new THREE.Skeleton(bones));
+      scene.add(mesh);
+      return { mesh, bones };
+    }
+
+    const rays = Array.from({ length: 3 }, (_, i) => ({
+      off: new THREE.Vector3((i - 1) * 2.2, 0, (i - 1) * 1.8),
+      scale: R(1.75, 2.2), phase: i * 1.8, dir: new THREE.Vector3(1, 0, 0),
+      livePos: new THREE.Vector3(), rig: buildFantailRig(),
+    }));
+    const path = (t, o) => o.set(-5.5 + Math.sin(t * 0.045) * 6.5, 4.5, 3.0 + Math.cos(t * 0.04) * 7.0);
+    const p0 = new THREE.Vector3(), p1 = new THREE.Vector3(), dV = new THREE.Vector3(), lookT = new THREE.Vector3();
+
+    function update(t) {
+      rays.forEach(r => {
+        path(t, p0).add(r.off); path(t + 0.2, p1).add(r.off);
+        const h0 = rayHeight(p0.x, p0.z) + 0.55;
+        const h1 = rayHeight(p1.x, p1.z) + 0.55;
+        p0.y = h0 + Math.sin(t * 0.35 + r.phase) * 0.35;
+        p1.y = h1 + Math.sin((t + 0.2) * 0.35 + r.phase) * 0.35;
+        dV.subVectors(p1, p0);
+        if (dV.lengthSq() > 1e-8) r.dir.lerp(dV.normalize(), 0.07).normalize();
+        const { mesh, bones } = r.rig;
+        mesh.position.copy(p0);
+        mesh.lookAt(lookT.copy(p0).add(r.dir));
+        mesh.scale.setScalar(r.scale);
+        r.livePos.copy(p0);
+
+        const ph = t * 3.2 + r.phase;
+        for (let k = 0; k < 4; k++) {
+          const wv = Math.sin(ph - k * 0.78) * (0.14 + k * 0.045);
+          bones[1 + k].rotation.z = wv;
+          bones[5 + k].rotation.z = -wv;
+          bones[9 + k].rotation.y = Math.sin(ph * 0.5 - k * 0.6) * 0.08;
+        }
+      });
+    }
+    update(0);
+    return { update, getAnchorPos(out) { return out.copy(rays[0].livePos); } };
+  }
+
+  // ================================================================ RIG 16 (Vol.06): 3D SEAHORSE (タツノオトシゴ)
+  function createRiggedSeahorses(seahorseTex, profile, grassAnchors) {
+    const pos = [], nrm = [], uvs = [], part = [], idx = [];
+    const appendGeo = (raw, uvFn, partFn) => {
+      const g = toNonIndexedClean(raw);
+      const gp = g.attributes.position, gn = g.attributes.normal, n = gp.count;
+      const base = pos.length / 3;
+      for (let i = 0; i < n; i++) {
+        const x = gp.getX(i), y = gp.getY(i), z = gp.getZ(i);
+        const [u, v] = uvFn(x, y, z);
+        const p4 = partFn(x, y, z);
+        pos.push(x, y, z); nrm.push(gn.getX(i), gn.getY(i), gn.getZ(i)); uvs.push(u, v);
+        part.push(p4[0], p4[1], p4[2], p4[3]);
+        idx.push(base + i);
+      }
+    };
+
+    // Upright S-curved armored trunk + horse head + coiled tail (Part = 0 body, Part = 1 dorsal fin, Part = 2 tail tip)
+    const sRings = [];
+    for (let i = 0; i <= 22; i++) {
+      const f = i / 22; // 0 bottom curled tail -> 1 crown head
+      const y = lerp(-0.46, 0.42, f);
+      const zCurve = Math.sin(f * Math.PI * 1.45) * 0.07 + (f > 0.78 ? (f - 0.78) * 0.36 : 0);
+      let r = 0.04;
+      if (f < 0.25) r = lerp(0.008, 0.032, f / 0.25);
+      else if (f < 0.68) r = 0.068 * Math.sin(((f - 0.20) / 0.55) * Math.PI) + 0.025;
+      else if (f < 0.80) r = 0.038;
+      else r = lerp(0.056, 0.014, (f - 0.80) / 0.20);
+      sRings.push({ cx: 0, cy: y, cz: zCurve, rx: Math.max(0.006, r * 0.72), ry: Math.max(0.006, r) });
+    }
+    appendGeo(buildLoftedTube(sRings, 12, true, true), (_x, y, z) => [
+      clamp(0.45 + z * 1.4, 0.22, 0.82), clamp((y + 0.46) / 0.90 * 0.90 + 0.05, 0.04, 0.96),
+    ], (_x, y) => [y < -0.22 ? 2 : 0, clamp((-0.22 - y) / 0.24, 0, 1), 0, 0]);
+
+    // Delicate fluttering dorsal fin on lower back (Part = 1)
+    const dFin = new THREE.PlaneGeometry(0.08, 0.16, 3, 5);
+    dFin.rotateY(Math.PI / 2);
+    dFin.translate(0, -0.04, -0.09);
+    appendGeo(dFin, (_x, y, z) => [clamp(0.32 + z * 0.8, 0.24, 0.42), clamp(0.42 + y * 1.2, 0.36, 0.56)], () => [1, 1, 0, 0]);
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setAttribute('aPart', new THREE.Float32BufferAttribute(part, 4));
+    geo.setIndex(idx);
+
+    const N = 18;
+    const instDataArr = new Float32Array(N * 4);
+    const instDataAttr = new THREE.InstancedBufferAttribute(instDataArr, 4);
+    geo.setAttribute('aInstData', instDataAttr);
+
+    const mat = new THREE.ShaderMaterial({
+      side: THREE.DoubleSide, fog: false,
+      uniforms: { uTime: T, uMap: { value: seahorseTex }, uSun: { value: SUN_DIR }, uSurf: { value: SURF } },
+      vertexShader: `attribute vec4 aPart; attribute vec4 aInstData;
+        uniform float uTime;
+        varying vec2 vUv; varying vec3 vN; varying vec3 vWorld; varying vec4 vPart;
+        void main(){
+          vUv = uv; vPart = aPart;
+          vec3 p = position;
+          float ph = aInstData.x;
+          if (aPart.x > 0.5 && aPart.x < 1.5) {
+            // 高周波背鰭フラッター
+            p.x += sin(ph * 18.0 + p.y * 30.0) * 0.022;
+          } else if (aPart.x > 1.5) {
+            // 尾先のしなやかな巻き戻し
+            p.z += sin(ph * 1.8) * 0.025 * aPart.y;
+          }
+          vec4 wp = modelMatrix * instanceMatrix * vec4(p, 1.0);
+          vWorld = wp.xyz;
+          vN = normalize(mat3(modelMatrix) * mat3(instanceMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }`,
+      fragmentShader: `uniform sampler2D uMap; uniform vec3 uSun;
+        varying vec2 vUv; varying vec3 vN; varying vec3 vWorld; varying vec4 vPart;
+        ${ABSORB_GLSL}
+        void main(){
+          vec4 texel = texture2D(uMap, vUv);
+          if (texel.a < 0.14) discard;
+          vec3 n = normalize(vN); if (!gl_FrontFacing) n = -n;
+          float diff = 0.52 + 0.48 * clamp(dot(n, uSun), 0.0, 1.0);
+          vec3 lit = texel.rgb * diff;
+          lit = ${scatterFn}(lit, vWorld, cameraPosition, uSun);
+          gl_FragColor = vec4(lit, 1.0);
+        }`
+    });
+
+    const mesh = new THREE.InstancedMesh(geo, mat, N);
+    mesh.frustumCulled = false;
+    scene.add(mesh);
+
+    const horses = Array.from({ length: N }, (_, i) => {
+      const anc = grassAnchors[i % grassAnchors.length];
+      return {
+        bx: anc.x + R(-0.4, 0.4), by: anc.y + R(0.45, 0.95), bz: anc.z + R(-0.4, 0.4),
+        ph: R(0, 6.28), yaw: R(0, 6.28), scale: R(0.48, 0.72), livePos: anc.clone(),
+      };
+    });
+    const dm = new THREE.Object3D();
+    function update(t) {
+      horses.forEach((h, i) => {
+        const px = h.bx + Math.sin(t * 0.35 + h.ph) * 0.22;
+        const py = h.by + Math.sin(t * 0.55 + h.ph * 1.4) * 0.14;
+        const pz = h.bz + Math.cos(t * 0.30 + h.ph) * 0.22;
+        dm.position.set(px, py, pz);
+        dm.rotation.set(Math.sin(t * 0.6 + h.ph) * 0.12, h.yaw + Math.sin(t * 0.25 + h.ph) * 0.6, Math.cos(t * 0.5 + h.ph) * 0.08);
+        dm.scale.setScalar(h.scale);
+        dm.updateMatrix();
+        mesh.setMatrixAt(i, dm.matrix);
+        h.livePos.copy(dm.position);
+        instDataArr[i * 4] = t + h.ph;
+      });
+      instDataAttr.needsUpdate = true;
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+    update(0);
+    return { update, getAnchorPos(out) { return out.copy(horses[0].livePos); } };
+  }
+
+  // ================================================================ RIG 17 (Vol.06): 10-BONE SKINNED FINLESS PORPOISE (スナメリ)
+  function createRiggedFinlessPorpoises(porpoiseTex, _profile) {
+    // 10 Bones: B0 Body, B1..B4 Tail Spine, B5 Rounded Melon Head (NO beak, NO dorsal fin!), B6..B7 Flippers, B8..B9 Flukes
+    const parts = [];
+    const pRings = [];
+    for (let i = 0; i <= 22; i++) {
+      const f = i / 22;
+      const z = lerp(-0.50, 0.50, f);
+      const r = f < 0.85
+        ? 0.118 * Math.sin(Math.pow(clamp(f / 0.86, 0.03, 0.99), 0.72) * Math.PI * 0.96)
+        : 0.095 * Math.cos(((f - 0.85) / 0.15) * Math.PI * 0.44);
+      pRings.push({ cx: 0, cy: 0, cz: z, rx: Math.max(0.01, r * 0.94), ry: Math.max(0.01, r) });
+    }
+    const skinPorp = (_x, _y, z) => {
+      if (z >= 0.22) { const w = s01(0.22, 0.32, z); return [0, 1 - w, 5, w]; }
+      if (z >= 0.0) return [0, 1.0];
+      const f = clamp(-z / 0.50, 0, 1) * 3.0;
+      const k = Math.min(2, Math.floor(f)), w = s01(0, 1, f - k);
+      return [1 + k, 1 - w, 2 + k, w];
+    };
+    parts.push(prepSkinnedGeo(buildLoftedTube(pRings, 16, true, true), skinPorp, null, (_x, y, z) => [
+      clamp((z + 0.50) * 0.90 + 0.05, 0.05, 0.95), clamp(0.48 + y * 2.2, 0.30, 0.68),
+    ]));
+    for (let s = 0; s < 2; s++) {
+      const sgn = s === 0 ? 1 : -1;
+      const fg = new THREE.BoxGeometry(0.16, 0.014, 0.08, 5, 1, 2);
+      const fp = fg.attributes.position;
+      for (let i = 0; i < fp.count; i++) {
+        const lx = fp.getX(i), y0 = fp.getY(i), z0 = fp.getZ(i);
+        const f = sgn > 0 ? clamp((lx + 0.08) / 0.16, 0, 1) : clamp((0.08 - lx) / 0.16, 0, 1);
+        fp.setXYZ(i, sgn * (0.075 + f * 0.15), -0.04 - f * 0.05 + y0 * (1 - f * 0.4), 0.18 + z0 * (1 - f * 0.5) - f * 0.06);
+      }
+      fg.computeVertexNormals();
+      parts.push(prepSkinnedGeo(fg, () => [s === 0 ? 6 : 7, 1.0], null, () => [0.64, 0.24]));
+    }
+    for (let s = 0; s < 2; s++) {
+      const sgn = s === 0 ? 1 : -1;
+      const tg = new THREE.BoxGeometry(0.16, 0.012, 0.09, 5, 1, 2);
+      const tp = tg.attributes.position;
+      for (let i = 0; i < tp.count; i++) {
+        const lx = tp.getX(i), y0 = tp.getY(i), z0 = tp.getZ(i);
+        const f = sgn > 0 ? clamp((lx + 0.08) / 0.16, 0, 1) : clamp((0.08 - lx) / 0.16, 0, 1);
+        tp.setXYZ(i, sgn * (0.012 + f * 0.16), y0 * (1 - f * 0.5), -0.48 + z0 * (1 - f * 0.5) - f * 0.05);
+      }
+      tg.computeVertexNormals();
+      parts.push(prepSkinnedGeo(tg, () => [s === 0 ? 8 : 9, 1.0], null, () => [0.08, 0.46]));
+    }
+
+    const porpGeo = mergeGeometries(parts);
+    const porpMat = makeSkinnedUnderwaterMat({
+      key: 'seto_porpoise_skinned', map: porpoiseTex, roughness: 0.24, metalness: 0.05, envMapIntensity: 0.68,
+      rimCol: [0.56, 0.94, 0.88], rimStrength: 0.26,
+    });
+
+    function buildPorpRig() {
+      const bones = [];
+      const b0 = new THREE.Bone(); bones.push(b0);
+      for (let k = 1; k <= 4; k++) {
+        const b = new THREE.Bone(); b.position.set(0, 0, k === 1 ? 0.0 : -0.125);
+        (k === 1 ? b0 : bones[bones.length - 1]).add(b); bones.push(b);
+      }
+      const b5 = new THREE.Bone(); b5.position.set(0, 0, 0.24); b0.add(b5); bones.push(b5);
+      const b6 = new THREE.Bone(); b6.position.set(0.075, -0.04, 0.16); b0.add(b6); bones.push(b6);
+      const b7 = new THREE.Bone(); b7.position.set(-0.075, -0.04, 0.16); b0.add(b7); bones.push(b7);
+      const b8 = new THREE.Bone(); b8.position.set(0.012, 0, -0.10); bones[4].add(b8); bones.push(b8);
+      const b9 = new THREE.Bone(); b9.position.set(-0.012, 0, -0.10); bones[4].add(b9); bones.push(b9);
+      const mesh = new THREE.SkinnedMesh(porpGeo, porpMat);
+      mesh.frustumCulled = false; mesh.add(b0); mesh.updateMatrixWorld(true);
+      mesh.bind(new THREE.Skeleton(bones));
+      scene.add(mesh);
+      return { mesh, bones };
+    }
+
+    const porpoises = Array.from({ length: 4 }, (_, i) => ({
+      off: new THREE.Vector3((i - 1.5) * 1.3, (i % 2 === 0 ? 0.35 : -0.25), -i * 0.9),
+      scale: R(1.55, 1.90), phase: i * 1.4, dir: new THREE.Vector3(1, 0, 0), livePos: new THREE.Vector3(), rig: buildPorpRig(),
+    }));
+    const path = (t, o) => o.set(Math.sin(t * 0.08) * 10.5, 8.8 + Math.sin(t * 0.16) * 2.2, Math.cos(t * 0.068) * 9.5);
+    const p0 = new THREE.Vector3(), p1 = new THREE.Vector3(), dV = new THREE.Vector3(), lookT = new THREE.Vector3();
+
+    function update(t) {
+      porpoises.forEach((pp, i) => {
+        path(t, p0).add(pp.off); path(t + 0.16, p1).add(pp.off);
+        dV.subVectors(p1, p0);
+        if (dV.lengthSq() > 1e-8) pp.dir.lerp(dV.normalize(), 0.09).normalize();
+        const { mesh, bones } = pp.rig;
+        mesh.position.copy(p0);
+        mesh.lookAt(lookT.copy(p0).add(pp.dir));
+        mesh.scale.setScalar(pp.scale);
+        pp.livePos.copy(p0);
+
+        const ph = t * 6.4 + pp.phase;
+        for (let k = 1; k <= 4; k++) bones[k].rotation.x = Math.sin(ph - k * 0.55) * (0.09 + k * 0.045);
+        bones[5].rotation.set(Math.sin(ph + 0.5) * 0.09, Math.sin(t * 1.1 + i) * 0.18, 0);
+      });
+    }
+    update(0);
+    return { update, getAnchorPos(out) { return out.copy(porpoises[0].livePos); } };
+  }
+
+  // ================================================================ RIG 18 (Vol.06): INSTANCED 3D HORSESHOE CRAB (カブトガニ)
+  function createRiggedHorseshoeCrabs(crabTex, _profile, rayHeight, surfaceAt) {
+    // 4 InstancedMeshes: prosomaIM, opisthosomaIM, telsonIM, legIM (N*10)
+    const prosomaGeo = (() => {
+      const g = new THREE.SphereGeometry(0.22, 16, 10, 0, Math.PI * 2, 0, Math.PI * 0.52);
+      g.scale(1.06, 0.36, 0.96);
+      return prepRigidGeo(g, null, (x, _y, z) => [clamp(0.72 + z * 0.85, 0.55, 0.94), clamp(0.50 + x * 1.8, 0.16, 0.84)]);
+    })();
+    const opisGeo = (() => {
+      const g = new THREE.CylinderGeometry(0.14, 0.11, 0.18, 6);
+      g.rotateX(Math.PI / 2); g.scale(1.0, 0.32, 1.0); g.translate(0, 0.03, -0.09);
+      return prepRigidGeo(g, null, (x, _y, z) => [clamp(0.52 + z * 0.85, 0.38, 0.58), clamp(0.50 + x * 1.8, 0.24, 0.76)]);
+    })();
+    const telsonGeo = (() => {
+      const g = new THREE.ConeGeometry(0.016, 0.36, 6);
+      g.rotateX(-Math.PI / 2); g.translate(0, 0.02, -0.18);
+      return prepRigidGeo(g, (_x, _y, _z, _u, _v, c) => c.setHex(0x6e5d38), () => [0.22, 0.50]);
+    })();
+    const legGeo = (() => {
+      const g = new THREE.CylinderGeometry(0.005, 0.008, 0.09, 5);
+      g.rotateZ(Math.PI * 0.34); g.translate(0.03, -0.02, 0);
+      return prepRigidGeo(g, (_x, _y, _z, _u, _v, c) => c.setHex(0x88744a), () => [0.68, 0.50]);
+    })();
+
+    const hMat = makeSkinnedUnderwaterMat({
+      key: 'seto_horseshoe_3d', map: crabTex, roughness: 0.44, metalness: 0.06, envMapIntensity: 0.48,
+      rimCol: [0.56, 0.86, 0.72], rimStrength: 0.18,
+    });
+
+    const N = 7;
+    const prosomaIM = new THREE.InstancedMesh(prosomaGeo, hMat, N);
+    const opisIM = new THREE.InstancedMesh(opisGeo, hMat, N);
+    const telsonIM = new THREE.InstancedMesh(telsonGeo, hMat, N);
+    const legIM = new THREE.InstancedMesh(legGeo, hMat, N * 10);
+    [prosomaIM, opisIM, telsonIM, legIM].forEach(im => { im.frustumCulled = false; });
+    scene.add(prosomaIM, opisIM, telsonIM, legIM);
+
+    const crabs = Array.from({ length: N }, (_, i) => ({
+      cx: 9.5 + R(-3.5, 3.5), cz: 3.5 + R(-3.5, 3.5), rad: R(0.9, 2.2),
+      ang: R(0, 6.283), speed: R(0.12, 0.22), scale: R(0.95, 1.35), phase: rand() * 6.28,
+      livePos: new THREE.Vector3(),
+      root: new THREE.Group(), opis: new THREE.Object3D(), telson: new THREE.Object3D(),
+      legs: Array.from({ length: 10 }, () => new THREE.Object3D()),
+    }));
+    crabs.forEach(c => {
+      c.root.scale.setScalar(c.scale);
+      c.opis.position.set(0, 0.01, -0.14);
+      c.telson.position.set(0, 0.01, -0.17);
+      c.opis.add(c.telson);
+      c.root.add(c.opis, ...c.legs);
+    });
+
+    const rPos = new THREE.Vector3(), rNrm = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+    const iq = new THREE.Quaternion(), yq = new THREE.Quaternion(), dm = new THREE.Vector3();
+    function update(t) {
+      crabs.forEach((cr, idx) => {
+        const a = cr.ang + t * cr.speed * 0.35;
+        const px = cr.cx + Math.cos(a) * cr.rad, pz = cr.cz + Math.sin(a) * cr.rad;
+        const nx = cr.cx + Math.cos(a + 0.08) * cr.rad, nz = cr.cz + Math.sin(a + 0.08) * cr.rad;
+        surfaceAt(px, pz, rPos, rNrm);
+        cr.root.position.copy(rPos).addScaledVector(rNrm, 0.018 * cr.scale);
+        dm.set(nx - px, 0, nz - pz).normalize();
+        iq.setFromUnitVectors(up, rNrm);
+        yq.setFromAxisAngle(up, Math.atan2(dm.x, dm.z));
+        cr.root.quaternion.copy(iq).multiply(yq);
+        cr.livePos.copy(cr.root.position);
+
+        cr.opis.rotation.x = Math.sin(t * 1.4 + cr.phase) * 0.06;
+        cr.telson.rotation.set(Math.sin(t * 1.2 + cr.phase) * 0.08, Math.cos(t * 0.9 + cr.phase) * 0.14, 0);
+        for (let p = 0; p < 5; p++) {
+          for (let s = 0; s < 2; s++) {
+            const sgn = s === 0 ? 1 : -1;
+            const lg = cr.legs[p * 2 + s];
+            const mph = t * 5.6 + cr.phase - p * 0.6 + s * 1.5;
+            lg.position.set(sgn * 0.08, 0.015, 0.08 - p * 0.042);
+            lg.rotation.set(Math.sin(mph) * 0.30, sgn < 0 ? Math.PI : 0, Math.cos(mph) * 0.18);
+          }
+        }
+        cr.root.updateMatrixWorld(true);
+        prosomaIM.setMatrixAt(idx, cr.root.matrixWorld);
+        opisIM.setMatrixAt(idx, cr.opis.matrixWorld);
+        telsonIM.setMatrixAt(idx, cr.telson.matrixWorld);
+        cr.legs.forEach((lg, li) => legIM.setMatrixAt(idx * 10 + li, lg.matrixWorld));
+      });
+      [prosomaIM, opisIM, telsonIM, legIM].forEach(im => { im.instanceMatrix.needsUpdate = true; });
+    }
+    update(0);
+    return { update, getAnchorPos(out) { return out.copy(crabs[0].livePos); } };
+  }
+
+  // ================================================================ RIG 19 (Vol.06): 61-BONE SKINNED COMMON OCTOPUS (マダコ)
+  function createRiggedCommonOctopuses(octoTex, profile, rayHeight, surfaceAt, straitRocks) {
+    return createRiggedGiantOctopuses(octoTex, profile, rayHeight, surfaceAt, straitRocks);
+  }
+
   return {
     RiggedSchool,
     createRiggedHanasakiCrabs,
@@ -2549,5 +3984,16 @@ export function createMarineRig(env) {
     createRiggedSeaTurtles,
     createRiggedEagleRays,
     createRiggedSquids,
+    createRiggedSpiderCrabs,
+    createRiggedSakuraShrimps,
+    createRiggedFlapjackOctopuses,
+    createRiggedGiantIsopods,
+    createRiggedBottlenoseDolphins,
+    createRiggedHumpbackWhales,
+    createRiggedFantailRays,
+    createRiggedSeahorses,
+    createRiggedFinlessPorpoises,
+    createRiggedHorseshoeCrabs,
+    createRiggedCommonOctopuses,
   };
 }
