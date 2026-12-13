@@ -1,0 +1,35 @@
+[gd_scene load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://scripts/v2/env/suruga_v2_controller.gd" id="1_controller"]
+[ext_resource type="Script" path="res://scripts/v2/env/suruga_atmosphere_v2.gd" id="2_atmo"]
+[ext_resource type="Script" path="res://scripts/v2/env/suruga_terrain_v2.gd" id="3_terrain"]
+[ext_resource type="Script" path="res://scripts/v2/env/suruga_benthic_colonies_v2.gd" id="4_colonies"]
+[ext_resource type="Script" path="res://scripts/v2/env/suruga_particles_v2.gd" id="5_particles"]
+
+[node name="SurugaV2" type="Node3D"]
+script = ExtResource("1_controller")
+
+[node name="EnvRoot" type="Node3D" parent="."]
+
+[node name="SurugaAtmosphere" type="Node3D" parent="EnvRoot"]
+script = ExtResource("2_atmo")
+
+[node name="SurugaTerrain" type="Node3D" parent="EnvRoot"]
+script = ExtResource("3_terrain")
+
+[node name="BenthicColonies" type="Node3D" parent="EnvRoot"]
+script = ExtResource("4_colonies")
+
+[node name="LightingRoot" type="Node3D" parent="."]
+
+[node name="VFXRoot" type="Node3D" parent="."]
+script = ExtResource("5_particles")
+
+[node name="CreaturesRoot" type="Node3D" parent="."]
+
+[node name="CameraRig" type="Node3D" parent="."]
+
+[node name="HUD" type="CanvasLayer" parent="."]
+layer = 10
+
+[node name="AudioRoot" type="Node" parent="."]
